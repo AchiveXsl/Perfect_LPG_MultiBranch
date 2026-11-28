@@ -283,3 +283,17 @@ html[lang="ur"] .wl-card .gp-btn{font-size:20px}
 }
 /* Never wrap menu items into a hidden second column when an open group is taller than the screen: scroll instead. */
 .sidebar > .nav{flex-wrap:nowrap!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch}
+
+/* Mobile top bar (fix 2026-11-28): the menu toggle must never be squeezed or pushed off-screen
+   by the right-hand group (language, branch, System Date). */
+#sidebarToggle{flex-shrink:0}
+.topbar h5{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:767.98px){
+  .topbar{flex-wrap:wrap;row-gap:.4rem}
+  .topbar > .d-flex{flex-wrap:wrap;row-gap:.4rem;margin-left:auto}
+  #systemDateBadge{display:none}
+}
+@media (max-width:575.98px){
+  .topbar h5{flex:1 1 0}
+  #systemDateLabel{font-size:.75rem}
+}
