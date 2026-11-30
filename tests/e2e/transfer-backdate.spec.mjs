@@ -1,0 +1,92 @@
+// Stock transfer on a back-dated System Date (owner decision 2026-11-30, option A).
+// On a back-dated System Date any time of that day is allowed, so a transfer dispatched late on the back date
+// (here 23:30) can be received on the same back date even when the real clock is earlier.
+// Before the fix the receive form showed "Minimum date must come before Maximum date".
+//
+// Run: npx playwright test tests/e2e/transfer-backdate.spec.mjs --headed
+// Needs admin / admin123, the Head Office card MAIN and a second active branch.
+// Data: one transfer of one cylinder, received. Both System Dates are set back to today afterwards.
+import { test, expect } from '@playwright/test';
+
+const iso = d => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const back = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return d; })();
+
+async function enterHo(page) {
+  await page.goto('login', { waitUntil: 'load' });
+  await page.fill('input[name="login"]', 'admin');
+  await page.fill('input[name="password"]', 'admin123');
+  await Promise.all([page.waitForLoadState('load'), page.click('form:has(input[name="login"]) button[type="submit"]')]);
+  if (page.url().includes('branches/select')) {
+    await Promise.all([page.waitForLoadState('load'), page.locator('[data-testid="branch-card-MAIN"]').click()]);
+  }
+}
+
+async function switchBranch(page, name) {
+  await page.locator('#branchSwitch').click();
+  await page.locator('.dropdown-menu button.dropdown-item', { hasText: name }).click();
+  await page.waitForLoadState('load');
+  await expect(page.locator('#branchSwitch')).toContainText(name);
+}
+
+async function setSystemDate(page, date) {
+  await page.locator('#systemDateButton').click();
+  const follow = page.locator('#systemDateFollow');
+  if (date === null) {
+    await follow.check();
+  } else {
+    await page.locator('#systemDateInput').fill(iso(date));
+    await follow.uncheck();
+  }
+  await Promise.all([page.waitForLoadState('load'), page.locator('#systemDateSave').click()]);
+  await expect(page.locator('.alert-success').filter({ hasText: 'System Date set to' })).toHaveCount(1);
+}
+
+const alertText = async page => (await page.locator('.alert-success, .alert-danger').allInnerTexts()).join(' | ');
+
+test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back date', async ({ page }) => {
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await enterHo(page);
+  const hoName = (await page.locator('#branchSwitch').innerText()).trim();
+  await setSystemDate(page, back);
+
+  // Dispatch one cylinder (empty if any, else filled) to the first other branch at 23:30 on the back date.
+  await page.goto('stock-transfers/new', { waitUntil: 'load' });
+  await expect(page.locator('#transferDate')).toHaveAttribute('max', `${iso(back)}T23:59`);
+  const to = page.locator('select[name="to_location_id"]');
+  const toName = (await to.locator('option:not([value=""])').first().innerText()).trim();
+  await to.selectOption({ label: toName });
+  let picked = false;
+  for (const kind of ['empty', 'filled']) {
+    const inputs = page.locator(`input[name$="[${kind}]"]`);
+    for (let i = 0; i < await inputs.count() && !picked; i++) {
+      if (Number(await inputs.nth(i).getAttribute('max')) > 0) { await inputs.nth(i).fill('1'); picked = true; }
+    }
+    if (picked) break;
+  }
+  expect(picked, 'a cylinder at the Head Office to transfer').toBe(true);
+  await page.fill('#transferDate', `${iso(back)}T23:30`);
+  await page.locator('#transferForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('dispatched');
+  const transferUrl = page.url();
+
+  // Receive at the other branch, also on the back date: min <= max, default is valid, and it saves.
+  await switchBranch(page, toName);
+  await setSystemDate(page, back);
+  await page.goto(transferUrl, { waitUntil: 'load' });
+  const rd = page.locator('#receiveDate');
+  const [min, max, value] = [await rd.getAttribute('min'), await rd.getAttribute('max'), await rd.inputValue()];
+  expect(min).toBe(`${iso(back)}T23:30`);
+  expect(max).toBe(`${iso(back)}T23:59`);
+  expect(value >= min && value <= max, `default ${value} within ${min}..${max}`).toBe(true);
+  await page.locator('#receiveForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('received');
+  await expect(page.locator('body')).toContainText(`${back.getDate().toString().padStart(2, '0')} `);
+
+  // Put both branches back on today.
+  await setSystemDate(page, null);
+  await switchBranch(page, hoName);
+  await setSystemDate(page, null);
+});
