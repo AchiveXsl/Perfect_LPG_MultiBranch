@@ -31,8 +31,7 @@ document.addEventListener('DOMContentLoaded', function () {
 <div class="d-flex justify-content-between align-items-center mb-3">
   <div><h4 class="mb-1">Customer Receipts</h4><div class="text-muted small">Receive customer payments against outstanding balances. A receipt may exceed the current OS, which will result in a negative balance/credit.</div></div>
 </div>
-<?php if(session()->getFlashdata('success')):?><div class="alert alert-success"><?=esc(session()->getFlashdata('success'))?></div><?php endif;?>
-<?php if(session()->getFlashdata('error')):?><div class="alert alert-danger"><?=esc(session()->getFlashdata('error'))?></div><?php endif;?>
+<?php /* Success / error messages are shown once by the layout. */ ?>
 
 <form method="post" action="<?=site_url('receipts/save')?>" class="card shadow-sm card-body">
   <?=csrf_field()?>
