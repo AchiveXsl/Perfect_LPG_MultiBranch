@@ -213,10 +213,11 @@ class CostService
     }
 
     /** Stock arriving at a branch on a transfer (or coming back to the sender): a new layer at the carried cost. */
-    public function transferIn(int $locationId, string $kind, ?int $typeId, string $sourceType, int $transferId, int $itemId, float $qty, float $unitCost): void
+    /** $at: when the stock arrived (the transfer step's date); blank = now. */
+    public function transferIn(int $locationId, string $kind, ?int $typeId, string $sourceType, int $transferId, int $itemId, float $qty, float $unitCost, ?string $at = null): void
     {
         if ($qty <= 0.00001) return;
-        $this->insertLayer($locationId, $kind, $typeId, $sourceType, $transferId, $itemId, \App\Services\BranchContext::now(), $qty, $unitCost, true);
+        $this->insertLayer($locationId, $kind, $typeId, $sourceType, $transferId, $itemId, $at ?: \App\Services\BranchContext::now(), $qty, $unitCost, true);
     }
 
     protected function lastUnitCost(int $locationId, string $kind, ?int $typeId): float

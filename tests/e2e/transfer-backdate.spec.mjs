@@ -107,6 +107,66 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   await setSystemDate(page, null);
 });
 
+test('TB-03 cancel defaults to the dispatch time, so the same cylinder can be sent again on the back date', async ({ page }) => {
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await enterHo(page);
+  const hoName = (await page.locator('#branchSwitch').innerText()).trim();
+  const dayLabel = `${String(back.getDate()).padStart(2, '0')} ${back.toLocaleString('en-GB', { month: 'short' })} ${back.getFullYear()}`;
+
+  // Pick one exact filled cylinder and send it on the back date at 23:40.
+  const sendUnit = async (unitId, time, nth = 0) => {
+    await page.goto('stock-transfers/new', { waitUntil: 'load' });
+    const to = page.locator('select[name="to_location_id"]');
+    const toName = (await to.locator('option:not([value=""])').first().innerText()).trim();
+    await to.selectOption({ label: toName });
+    const box = unitId ? page.locator(`input.pick-unit[value="${unitId}"]`) : page.locator('input.pick-unit').nth(nth);
+    expect(await box.count(), 'a filled cylinder at the Head Office to transfer').toBeGreaterThan(0);
+    await box.evaluate(el => { el.closest('tr.collapse')?.classList.add('show'); });
+    await box.check();
+    const id = await box.getAttribute('value');
+    const code = (await box.locator('xpath=..').innerText()).split('·')[0].trim();
+    await page.fill('#transferDate', `${iso(back)}T${time}`);
+    await page.locator('#transferForm button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    return { id, code, toName };
+  };
+  await setSystemDate(page, back);
+  // A cylinder that last moved after 23:40 on the back date (e.g. bought later) is refused: try the next one.
+  let first = null;
+  for (let i = 0; i < 15 && !first; i++) {
+    const sent = await sendUnit(null, '23:40', i);
+    if ((await alertText(page)).includes('dispatched')) first = sent;
+  }
+  expect(first, 'a filled cylinder free at 23:40 on the back date').not.toBeNull();
+  const firstUrl = page.url();
+
+  // Cancel it later, with the System Date back on today: the popup offers the dispatch time.
+  await setSystemDate(page, null);
+  await page.goto(firstUrl, { waitUntil: 'load' });
+  await page.locator('#cancelTransferBtn').click();
+  await expect(page.locator('#cancelTransferModal')).toBeVisible();
+  await expect(page.locator('#cancelDate')).toHaveValue(`${iso(back)}T23:40`);
+  await page.fill('#cancelReason', 'TB-03 wrong entry');
+  await page.locator('#cancelTransferConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain(`cancelled. The cylinders are back in this branch's stock from ${dayLabel} 23:40`);
+
+  // Same cylinder again on the back date, after the original dispatch time: accepted.
+  await setSystemDate(page, back);
+  await sendUnit(first.id, '23:45');
+  expect(await alertText(page), `${first.code} can be sent again on ${dayLabel}`).toContain('dispatched');
+  // Clean up: cancel this one too (default = its dispatch time).
+  await page.locator('#cancelTransferBtn').click();
+  await page.fill('#cancelReason', 'TB-03 cleanup');
+  await page.locator('#cancelTransferConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain(`from ${dayLabel} 23:45`);
+
+  await setSystemDate(page, null);
+  expect(hoName).not.toBe('');
+});
+
 test('TB-02 receiving branch on a date before the dispatch: clear message, Confirm Receipt disabled', async ({ page }) => {
   test.setTimeout(300_000);
   page.on('dialog', d => d.accept());

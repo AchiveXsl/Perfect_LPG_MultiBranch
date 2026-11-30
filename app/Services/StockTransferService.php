@@ -248,7 +248,31 @@ class StockTransferService
         return ['transfer_no' => $t['transfer_no']] + $summary;
     }
 
-    public function cancel(int $transferId, int $atLocationId, string $reason, int $userId): string
+    /**
+     * When a cancelled transfer's cylinders count as back at the sender (owner decision 2026-11-30).
+     * Blank = the dispatch time: a cancelled transfer never happened, so the cylinders are free again from the
+     * moment they left. A later date is allowed (the cylinders really came back later), up to the end of the
+     * System Date, never before the dispatch. The branch back-date limit does not apply: the dispatch already passed it.
+     */
+    public function resolveCancelDate(?string $input, string $dispatchedAt): string
+    {
+        $input = trim((string) $input);
+        if ($input === '') return $dispatchedAt;
+        $ts = strtotime(str_replace('T', ' ', $input));
+        if ($ts === false) throw new RuntimeException('Invalid cancel date.');
+        $at = date('Y-m-d H:i:s', $ts);
+        // The form has minutes only: the dispatch minute means the dispatch time itself.
+        if ($at < $dispatchedAt && substr($at, 0, 16) === substr($dispatchedAt, 0, 16)) $at = $dispatchedAt;
+        if ($at < $dispatchedAt) {
+            throw new RuntimeException('The cancel date cannot be before ' . date('d M Y H:i', strtotime($dispatchedAt))
+                . ': the transfer was dispatched then. Choose that time or later.');
+        }
+        $latest = max(\App\Services\BranchContext::latest(), $dispatchedAt);
+        if ($at > $latest) throw new RuntimeException('The cancel date cannot be after ' . date('d M Y H:i', strtotime($latest)) . ' (System Date).');
+        return $at;
+    }
+
+    public function cancel(int $transferId, int $atLocationId, string $reason, int $userId, ?string $date = null): string
     {
         $reason = trim($reason);
         if ($reason === '') throw new RuntimeException('A reason is required to cancel a transfer.');
@@ -259,7 +283,7 @@ class StockTransferService
             $t = $this->db->query('SELECT * FROM stock_transfers WHERE id=? FOR UPDATE', [$transferId])->getRowArray();
             if (!$t || (int) $t['from_location_id'] !== $atLocationId) throw new RuntimeException('Only the sending branch can cancel this transfer.');
             if ($t['status'] !== 'in_transit') throw new RuntimeException('Transfer ' . $t['transfer_no'] . ' is already ' . str_replace('_', ' ', $t['status']) . '.');
-            $now = \App\Services\BranchContext::now();
+            $now = $this->resolveCancelDate($date, (string) $t['dispatched_at']);
             foreach ($this->db->table('stock_transfer_items')->where('transfer_id', $transferId)->get()->getResultArray() as $it) {
                 $u = $this->db->query('SELECT * FROM cylinder_units WHERE id=? FOR UPDATE', [(int) $it['cylinder_unit_id']])->getRowArray();
                 if (!$u || $u['status'] !== 'in_transit') throw new RuntimeException('Cylinder ' . ($u['unit_code'] ?? $it['cylinder_unit_id']) . ' is no longer in transit.');
@@ -275,7 +299,7 @@ class StockTransferService
             $this->db->transRollback();
             throw $e;
         }
-        AuditService::log('CANCEL', 'stock_transfer', $transferId, ['status' => 'in_transit'], ['status' => 'cancelled', 'reason' => $reason], $userId, $atLocationId);
+        AuditService::log('CANCEL', 'stock_transfer', $transferId, ['status' => 'in_transit'], ['status' => 'cancelled', 'reason' => $reason, 'cancelled_at' => $now], $userId, $atLocationId);
         return (string) $t['transfer_no'];
     }
 
@@ -292,8 +316,8 @@ class StockTransferService
             : 'Transfer ' . $t['transfer_no'] . ' cancelled';
         $this->movements($fromId, 'in', $u, $gas, 'transfer_back', (int) $t['id'], (int) $it['id'], $userId, $now, $note);
         // The sender's cost layers were set up when it dispatched, so the value can go straight back.
-        if ($gas > 0) $this->cost->transferIn($fromId, 'gas', null, 'transfer_back', (int) $t['id'], (int) $it['id'], $gas, (float) $it['gas_unit_cost']);
-        $this->cost->transferIn($fromId, 'cylinder', (int) $it['cylinder_type_id'], 'transfer_back', (int) $t['id'], (int) $it['id'], 1, (float) $it['cylinder_unit_cost']);
+        if ($gas > 0) $this->cost->transferIn($fromId, 'gas', null, 'transfer_back', (int) $t['id'], (int) $it['id'], $gas, (float) $it['gas_unit_cost'], $now);
+        $this->cost->transferIn($fromId, 'cylinder', (int) $it['cylinder_type_id'], 'transfer_back', (int) $t['id'], (int) $it['id'], 1, (float) $it['cylinder_unit_cost'], $now);
         $this->db->table('stock_transfer_items')->where('id', (int) $it['id'])->update(['receive_status' => $itemStatus, 'received_gas_weight_kg' => $itemStatus === 'missing' ? 0 : null]);
     }
 
