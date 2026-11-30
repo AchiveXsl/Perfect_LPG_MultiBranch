@@ -1173,6 +1173,32 @@ class SalesService
     }
 
     /**
+     * For each cash receipt (rows with id, payment_mode, amount): where its void can send the cash reversal.
+     * same = its session is the one open now (no question); orig / cur = session labels; origClosed = when its session closed.
+     * Used by the customer ledger and the Customer Receipts screen.
+     */
+    public function receiptCashChoices(array $receipts,int $locationId): array
+    {
+        $sessions=$this->receiptCashSessions(array_column($receipts,'id'));
+        $open=$this->cash->openSessionForLocation($locationId,false);
+        $label=static fn(array $s)=>'Session #'.(int)$s['id'].' '.($s['register_code']??'').' opened '.date('d-M-Y H:i',strtotime((string)$s['opened_at']));
+        $out=[];
+        foreach($receipts as $r){
+            $id=(int)$r['id'];
+            if((string)$r['payment_mode']!=='cash' || !isset($sessions[$id])) continue;
+            $orig=$sessions[$id];
+            $out[$id]=[
+                'same'=>$open && (int)$open['id']===(int)$orig['id'],
+                'orig'=>$label($orig),
+                'origClosed'=>$orig['status']==='closed' ? date('d-M-Y H:i',strtotime((string)$orig['closed_at'])) : '',
+                'cur'=>$open ? $label($open) : '',
+                'amount'=>number_format((float)$r['amount'],2),
+            ];
+        }
+        return $out;
+    }
+
+    /**
      * Voids a customer receipt. For a cash receipt the cash reversal (cash out) goes to:
      *   'original' - the session the receipt was posted into, dated with the receipt date (allowed even when
      *                that session is closed; its expected cash then changes after the count, the screen warns);
@@ -1190,7 +1216,7 @@ class SalesService
             if($rec['status']!=='posted') throw new RuntimeException('Only posted receipts can be voided.');
             if(str_starts_with((string)($rec['notes']??''),'OS settlement collected with sale ')) throw new RuntimeException('Receipt '.$rec['receipt_no'].' was collected with a POS sale. Void that sale instead.');
             $this->db->query('SELECT id FROM customers WHERE id=? FOR UPDATE',[(int)$rec['customer_id']]);
-            $this->db->table('customer_receipts')->where('id',$receiptId)->update(['status'=>'voided']);
+            $this->db->table('customer_receipts')->where('id',$receiptId)->update(['status'=>'voided','void_reason'=>mb_substr($reason,0,255),'voided_by'=>$userId,'voided_at'=>\App\Services\BranchContext::realNow()]);
             if((string)$rec['payment_mode']==='cash'){
                 $cashRows=$this->db->table('cash_transactions')->where(['reference_type'=>'customer_receipt','reference_id'=>$receiptId,'transaction_type'=>'customer_receipt','direction'=>'in'])->get()->getResultArray();
                 $current=$this->cash->openSessionForLocation($locationId,false);

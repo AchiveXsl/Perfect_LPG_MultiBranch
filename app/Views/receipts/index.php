@@ -121,7 +121,8 @@ document.addEventListener('DOMContentLoaded', function () {
           <td><?=esc($r['source']??'Unknown')?></td>
           <td><span class="badge text-bg-<?=($r['status']??'')==='posted'?'success':'secondary'?>"><?=esc(strtoupper($r['status']??'UNKNOWN'))?></span></td>
           <td><?=esc($r['reference_no']??'')?></td>
-          <td><?=esc($r['notes']??'')?></td>
+          <td><?=esc($r['notes']??'')?><?php if(($r['status']??'')==='voided' && (!empty($r['void_reason']) || !empty($r['voided_at']))): ?>
+            <div class="small text-danger">Voided<?=!empty($r['voided_at'])?' '.esc(date('d-M-Y H:i',strtotime((string)$r['voided_at']))):''?><?=!empty($r['voided_by_name'])?' by '.esc($r['voided_by_name']):''?><?=!empty($r['void_reason'])?': '.esc($r['void_reason']):''?></div><?php endif; ?></td>
           <td class="text-nowrap">
             <?php $isPos = empty($r['receipt_id']);
               $printUrl = site_url(($isPos ? 'sales/receipt/' . (int) $r['sale_id'] : 'receipts/receipt/' . (int) $r['receipt_id']) . '?reprint=1'); ?>
@@ -129,6 +130,13 @@ document.addEventListener('DOMContentLoaded', function () {
               onclick="openCustomerReceipt(<?= esc(json_encode($printUrl), 'attr') ?>, <?= esc(json_encode($isPos ? 'Sale Receipt' : 'Customer Receipt'), 'attr') ?>)">
               <i class="bi bi-printer me-1"></i>Reprint
             </button>
+            <?php if (!empty($canVoid) && !$isPos && ($r['status'] ?? '') === 'posted' && ($r['source'] ?? '') === 'Customer Receipts screen'): ?>
+            <button type="button" class="btn btn-sm btn-outline-danger rc-void-btn" title="Void receipt"
+              data-action="<?= site_url('receipts/void/' . (int) $r['receipt_id']) ?>" data-ref="<?= esc($r['receipt_no'], 'attr') ?>"
+              data-cash="<?= esc(json_encode($cashChoices[(int) $r['receipt_id']] ?? null), 'attr') ?>">
+              <i class="bi bi-x-circle me-1"></i>Void
+            </button>
+            <?php endif; ?>
           </td>
         </tr>
       <?php endforeach;?>
@@ -136,6 +144,48 @@ document.addEventListener('DOMContentLoaded', function () {
     </table>
   </div>
 </div>
+
+<?php if (!empty($canVoid)): ?>
+<div class="modal fade" id="rcVoidModal" tabindex="-1"><div class="modal-dialog"><form class="modal-content" method="post" id="rcVoidForm">
+  <?= csrf_field() ?>
+  <div class="modal-header"><h5 class="modal-title">Void <span id="rcVoidRef"></span></h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body"><p class="small text-muted mb-2">The customer balance goes back up by the receipt amount and any cash is taken out again. The receipt stays in the history, marked Voided. A payment taken at POS is voided with its sale in Sale History.</p>
+    <div id="rcVoidCash" class="border rounded p-2 mb-2 d-none">
+      <div class="fw-semibold small mb-1">Where should the cash reversal (Rs. <span id="rcVoidAmt"></span>) go?</div>
+      <div class="form-check"><input class="form-check-input" type="radio" name="cash_target" id="rcCashOrig" value="original"><label class="form-check-label small" for="rcCashOrig">The session the receipt was received in: <span id="rcOrigLabel"></span> (dated the receipt date)</label></div>
+      <div class="form-check"><input class="form-check-input" type="radio" name="cash_target" id="rcCashCur" value="current"><label class="form-check-label small" for="rcCashCur">The counter session open now: <span id="rcCurLabel"></span> (dated now)</label></div>
+      <div id="rcCashClosedWarn" class="alert alert-warning small py-1 px-2 mt-2 mb-0 d-none"></div>
+      <div id="rcCashNoCur" class="small text-muted mt-1 d-none">No counter session is open now, so only the receipt's own session can take the reversal (or open a session on Counter Cash first).</div>
+    </div>
+    <label class="form-label">Reason</label><textarea name="void_reason" class="form-control" rows="2" required maxlength="255"></textarea></div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-danger">Void</button></div>
+</form></div></div>
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+  var form=document.getElementById('rcVoidForm'),modalEl=document.getElementById('rcVoidModal');
+  // Delegated, so buttons on later DataTable pages work too.
+  document.addEventListener('click',function(ev){
+    var b=ev.target.closest('.rc-void-btn');if(!b)return;
+    form.action=b.dataset.action;document.getElementById('rcVoidRef').textContent=b.dataset.ref;form.void_reason.value='';
+    cashChoice(b.dataset.cash);bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  });
+  function cashChoice(raw){
+    var box=document.getElementById('rcVoidCash'),orig=document.getElementById('rcCashOrig'),cur=document.getElementById('rcCashCur'),warn=document.getElementById('rcCashClosedWarn'),noCur=document.getElementById('rcCashNoCur');
+    var c=null;try{c=JSON.parse(raw||'null');}catch(e){c=null;}
+    orig.checked=false;cur.checked=false;orig.required=false;
+    if(!c||c.same){box.classList.add('d-none');return;}
+    box.classList.remove('d-none');orig.required=true;
+    document.getElementById('rcVoidAmt').textContent=c.amount;
+    document.getElementById('rcOrigLabel').textContent=c.orig+(c.origClosed?' — closed '+c.origClosed:' — open');
+    document.getElementById('rcCurLabel').textContent=c.cur||'none';
+    cur.disabled=!c.cur;cur.parentElement.classList.toggle('text-muted',!c.cur);noCur.classList.toggle('d-none',!!c.cur);
+    warn.classList.add('d-none');
+    var sync=function(){if(orig.checked&&c.origClosed){warn.textContent='That session was closed and counted on '+c.origClosed+'. Its expected cash will go down by Rs. '+c.amount+' and will no longer match the counted cash.';warn.classList.remove('d-none');}else{warn.classList.add('d-none');}};
+    orig.onchange=sync;cur.onchange=sync;
+  }
+});
+</script>
+<?php endif; ?>
 
 <script>
 const customerBalances=<?=json_encode($customerBalances??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
