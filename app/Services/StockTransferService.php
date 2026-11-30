@@ -92,7 +92,7 @@ class StockTransferService
             'opening_cylinder' => 'Opening Inventory', 'opening_excel' => 'Opening Inventory import',
             'stock_transfer' => 'Stock Transfer', 'transfer_in' => 'Stock Transfer received', 'transfer_out' => 'Stock Transfer sent',
             'gas_decant' => 'Gas Decanting', 'cylinder_fill' => 'Fill / Empty Cylinders',
-            'old_issue' => 'Old Issued Cylinders',
+            'old_issue' => 'Old Issued Cylinders', 'transfer_back' => 'Stock Transfer returned to sender',
         ];
         return $labels[$sourceType] ?? ucwords(str_replace('_', ' ', $sourceType));
     }
@@ -124,6 +124,10 @@ class StockTransferService
                 }
                 if (count($units) !== count($unitIds)) throw new RuntimeException('One or more selected cylinders could not be found. Refresh and try again.');
             }
+            // The dispatch date first, so the automatic pick only takes cylinders free at that time:
+            // on a back date, a cylinder moved later (sold, returned, transferred back...) is not offered.
+            $pickAt = $this->resolveDate($date, $fromId);
+            $freeAt = \App\Services\TimelineGuard::freeAtSql('cylinder_units', $pickAt);
             // Then counts per cylinder type: full cylinders first for filled stock, oldest first for empties.
             foreach ($byType as $typeId => $want) {
                 $typeId = (int) $typeId;
@@ -133,12 +137,13 @@ class StockTransferService
                     $order = $status === 'filled' ? 'gas_weight_kg DESC, id ASC' : 'id ASC';
                     $exclude = $units ? ' AND id NOT IN (' . implode(',', array_map('intval', array_keys($units))) . ')' : '';
                     $rows = $this->db->query(
-                        "SELECT * FROM cylinder_units WHERE location_id=? AND cylinder_type_id=? AND status=? AND custody_customer_id IS NULL{$exclude} ORDER BY {$order} LIMIT {$count} FOR UPDATE",
+                        "SELECT * FROM cylinder_units WHERE location_id=? AND cylinder_type_id=? AND status=? AND custody_customer_id IS NULL{$exclude}{$freeAt} ORDER BY {$order} LIMIT {$count} FOR UPDATE",
                         [$fromId, $typeId, $status]
                     )->getResultArray();
                     if (count($rows) < $count) {
                         $type = $this->db->table('cylinder_types')->select('name')->where('id', $typeId)->get()->getRowArray();
-                        throw new RuntimeException('Only ' . count($rows) . ' ' . $status . ' ' . ($type['name'] ?? 'cylinder') . ' cylinder(s) are in stock; ' . $count . ' requested.');
+                        throw new RuntimeException('Only ' . count($rows) . ' ' . $status . ' ' . ($type['name'] ?? 'cylinder') . ' cylinder(s) are in stock on '
+                            . date('d M Y H:i', strtotime($pickAt)) . '; ' . $count . ' requested. Cylinders moved after that time cannot be sent on that date.');
                     }
                     foreach ($rows as $u) $units[(int) $u['id']] = $u;
                 }
