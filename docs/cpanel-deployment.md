@@ -232,6 +232,22 @@ Never use 777. If the site shows "Unable to write session" or "Cache unable to w
 5. Sign out and open the login page: run the pending migrations it lists (or `php spark migrations:run` over SSH).
 6. Sign in and do a quick check (step 9, points 2 and 4).
 
+### Build package: full or changes only (`CpanelBuild.bat`)
+
+`CpanelBuild.bat` (Layout B) asks which package to build:
+
+| Choice | Contents | Use it when |
+|---|---|---|
+| **1 Full build** (default) | Every file the server needs, including `vendor` (about 3 MB) | First install, or when you are not sure which version the server runs |
+| **2 Changes only** | Only files added or modified since the last build, or since a commit / tag you enter (usually a few KB) | The server runs the version of the last build |
+
+- The commit of each build is kept in `dist\.last-cpanel-build.txt`; a changes-only build compares with it unless you enter another commit.
+- Uncommitted edits in the working folder are included (the build says so).
+- Only server files go in: `app`, `system`, `database`, `public` (as `public_html`, with `index.php` already pointed at `../perfect-lpg`), `deploy/cpanel.htaccess` (as `public_html/.htaccess`) and the root files. Tests, docs and the installer stay out.
+- `README-DEPLOY.txt` inside the zip lists the packed files, **files to delete on the server** (removed from the app) and **new migrations** to run.
+- When `composer.lock` changed, the whole `vendor` folder is added (delete the old one on the server first).
+- Nothing changed: no zip is made.
+
 ### Optional: deploy with Git (cPanel *Git™ Version Control* / Hostinger *Advanced → Git*)
 
 This works only if you can run Composer on the server (SSH). Clone the repository outside `public_html`, run `composer install --no-dev --optimize-autoloader` there, create `.env`, and point the document root at its `public/` folder (Layout A). To update, *Pull*, then run Composer and the migrations again.
