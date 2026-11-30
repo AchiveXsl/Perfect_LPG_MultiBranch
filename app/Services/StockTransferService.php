@@ -73,6 +73,8 @@ class StockTransferService
         if ($at > \App\Services\BranchContext::latest()) throw new RuntimeException('The transfer date cannot be in the future.');
         $earliest = $this->earliestDate($locationId);
         if ($at < $earliest . ' 00:00:00') throw new RuntimeException('The transfer date cannot be before ' . date('d M Y', strtotime($earliest)) . ' (Shop Settings).');
+        // The form has minutes only: a time in the same minute as notBefore (e.g. 16:15 for a dispatch at 16:15:34) means notBefore itself.
+        if ($notBefore !== null && $at < $notBefore && substr($at, 0, 16) === substr($notBefore, 0, 16)) $at = $notBefore;
         if ($notBefore !== null && $at < $notBefore) throw new RuntimeException('The date cannot be before ' . date('d M Y H:i', strtotime($notBefore)) . '.');
         return $at;
     }
