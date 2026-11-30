@@ -62,6 +62,13 @@ async function cashReceipt(page, id, amount) {
   return m[0];
 }
 
+/** Opens Cash History filtered to one receipt (the table pages, oldest first). */
+async function cashHistory(page, receiptNo) {
+  await page.goto('cash/history', { waitUntil: 'load' });
+  const search = page.locator('.dataTables_filter input, .dt-search input').first();
+  if (await search.count()) await search.fill(receiptNo);
+}
+
 /** Opens the void popup for a receipt on the customer ledger. */
 async function openVoid(page, id, receiptNo) {
   await page.goto(`customers/ledger/${id}`, { waitUntil: 'load' });
@@ -70,6 +77,8 @@ async function openVoid(page, id, receiptNo) {
   // The receipt rows (with Void) are on the ledger's Details tab.
   await page.locator('[data-bs-target="#customerDetails"]').first().click();
   await expect(page.locator('#customerDetails')).toBeVisible();
+  // Show more rows, so a receipt is not hidden on page 2 after earlier runs.
+  await page.locator('#customerDetails .sl-size').selectOption('100');
   await page.locator(`.sl-void-btn[data-ref="${receiptNo}"]`).first().click();
   await expect(page.locator('#slVoidModal')).toBeVisible();
 }
@@ -107,7 +116,7 @@ test('RV-02 different session: the user chooses the session open now', async ({ 
   await Promise.all([page.waitForLoadState('load'), page.locator('#slVoidForm button[type="submit"]').click()]);
   await expect(page.locator('.alert-success').filter({ hasText: 'Customer receipt voided' })).toHaveCount(1);
   // Cash History shows the reversal, posted into the session open now.
-  await page.goto('cash/history', { waitUntil: 'load' });
+  await cashHistory(page, no);
   await expect(page.locator('body')).toContainText(`Cash reversal of voided customer receipt ${no} (current session)`);
   await closeOpenCash(page);
 });
@@ -158,6 +167,8 @@ async function openReceiptsVoid(page, receiptNo) {
   await page.goto('receipts', { waitUntil: 'load' });
   const overlay = page.locator('#customerReceiptOverlay.is-visible');
   if (await overlay.count()) await page.locator('#customerReceiptClose').click();
+  const search = page.locator('.dataTables_filter input, .dt-search input').first();
+  if (await search.count()) await search.fill(receiptNo);
   await page.locator(`.rc-void-btn[data-ref="${receiptNo}"]`).first().click();
   await expect(page.locator('#rcVoidModal')).toBeVisible();
 }
@@ -188,7 +199,7 @@ test('RV-05 Receipts screen, same session: void without a choice; reason shown i
   await expect(row).toContainText('by ');
   await expect(row.locator('.rc-void-btn')).toHaveCount(0);
   // Cash History has the reversal in the same session.
-  await page.goto('cash/history', { waitUntil: 'load' });
+  await cashHistory(page, no);
   await expect(page.locator('body')).toContainText(`Cash reversal of voided customer receipt ${no} (receipt session)`);
   // The printed receipt shows VOIDED with the reason.
   const href = await (await historyRow(page, no)).locator('button[title="Reprint receipt"]').getAttribute('onclick');
@@ -221,7 +232,7 @@ test('RV-06 Receipts screen, different session: the reversal goes to the session
   await expect(page.locator('#rcCashClosedWarn')).toBeHidden();
   await Promise.all([page.waitForLoadState('load'), page.locator('#rcVoidForm button[type="submit"]').click()]);
   await expect(page.locator('.alert-success').filter({ hasText: 'Receipt voided' })).toHaveCount(1);
-  await page.goto('cash/history', { waitUntil: 'load' });
+  await cashHistory(page, no);
   await expect(page.locator('body')).toContainText(`Cash reversal of voided customer receipt ${no} (current session)`);
   await closeOpenCash(page);
 });
