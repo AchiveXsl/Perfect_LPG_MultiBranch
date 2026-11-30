@@ -7,11 +7,13 @@ use CodeIgniter\Controller;
 use Config\Database;
 class Receipts extends Controller{
  private function guard(){return \App\Services\PermissionService::allows('POS_SALE')?null:$this->response->setStatusCode(403)->setBody('Forbidden');}
- public function index(){if($r=$this->guard())return $r;$db=Database::connect();$locationId=(int)session()->get('location_id');$customersQ=$db->table('customers')->where('is_active',1);\App\Models\CustomerModel::applyVisibleAt($customersQ,$locationId);$customers=$customersQ->orderBy('name')->get()->getResultArray();$creditRows=$db->table('sales')->select('customer_id,SUM(credit_amount) AS credit,SUM(return_gas_ledger_amount) AS return_ledger')->where('status','posted')->where('location_id',$locationId)->where('customer_id IS NOT NULL',null,false)->groupBy('customer_id')->get()->getResultArray();$paidRows=$db->table('customer_receipts')->select('customer_id,SUM(amount) AS paid')->where('status','posted')->where('location_id',$locationId)->where('customer_id IS NOT NULL',null,false)->groupBy('customer_id')->get()->getResultArray();$creditByCustomer=[];$returnLedgerByCustomer=[];$paidByCustomer=[];foreach($creditRows as $row){$creditByCustomer[(int)$row['customer_id']]=(float)$row['credit'];$returnLedgerByCustomer[(int)$row['customer_id']]=(float)$row['return_ledger'];}foreach($paidRows as $row){$paidByCustomer[(int)$row['customer_id']]=(float)$row['paid'];}$customerBalances=[];foreach($customers as $customer){$id=(int)$customer['id'];$customerBalances[$id]=\App\Models\CustomerModel::openingAt($customer,$locationId)+($creditByCustomer[$id]??0)+($returnLedgerByCustomer[$id]??0)-($paidByCustomer[$id]??0);}return view('receipts/index',['title'=>'Customer Receipts','cashOpenedAt'=>(new CashService())->openSessionForLocation($locationId)['opened_at']??null,'customers'=>$customers,'customerBalances'=>$customerBalances,'receipts'=>$db->query("SELECT * FROM (
+ public function index(){if($r=$this->guard())return $r;$db=Database::connect();$locationId=(int)session()->get('location_id');$customersQ=$db->table('customers')->where('is_active',1);\App\Models\CustomerModel::applyVisibleAt($customersQ,$locationId);$customers=$customersQ->orderBy('name')->get()->getResultArray();$creditRows=$db->table('sales')->select('customer_id,SUM(credit_amount) AS credit,SUM(return_gas_ledger_amount) AS return_ledger')->where('status','posted')->where('location_id',$locationId)->where('customer_id IS NOT NULL',null,false)->groupBy('customer_id')->get()->getResultArray();$paidRows=$db->table('customer_receipts')->select('customer_id,SUM(amount) AS paid')->where('status','posted')->where('location_id',$locationId)->where('customer_id IS NOT NULL',null,false)->groupBy('customer_id')->get()->getResultArray();$creditByCustomer=[];$returnLedgerByCustomer=[];$paidByCustomer=[];foreach($creditRows as $row){$creditByCustomer[(int)$row['customer_id']]=(float)$row['credit'];$returnLedgerByCustomer[(int)$row['customer_id']]=(float)$row['return_ledger'];}foreach($paidRows as $row){$paidByCustomer[(int)$row['customer_id']]=(float)$row['paid'];}$customerBalances=[];foreach($customers as $customer){$id=(int)$customer['id'];$customerBalances[$id]=\App\Models\CustomerModel::openingAt($customer,$locationId)+($creditByCustomer[$id]??0)+($returnLedgerByCustomer[$id]??0)-($paidByCustomer[$id]??0);}$receipts=$db->query("SELECT * FROM (
  SELECT cr.id AS receipt_id,NULL AS sale_id,cr.receipt_at,cr.receipt_no,c.name AS customer_name,cr.amount,cr.payment_mode,cr.reference_no,CASE WHEN cr.backdate_reason IS NULL THEN cr.notes ELSE CONCAT_WS(' | ',cr.notes,CONCAT('Back-dated: ',cr.backdate_reason)) END AS notes,cr.status,
-        CASE WHEN cr.notes LIKE 'OS settlement collected with sale %' THEN 'POS — OS Settlement' ELSE 'Customer Receipts screen' END AS source
+        CASE WHEN cr.notes LIKE 'OS settlement collected with sale %' THEN 'POS — OS Settlement' ELSE 'Customer Receipts screen' END AS source,
+        cr.void_reason,cr.voided_at,vu.full_name AS voided_by_name
  FROM customer_receipts cr
  LEFT JOIN customers c ON c.id=cr.customer_id
+ LEFT JOIN users vu ON vu.id=cr.voided_by
  WHERE cr.location_id=?
  UNION ALL
  SELECT NULL AS receipt_id,s.id AS sale_id,sp.payment_at AS receipt_at,
@@ -19,14 +21,36 @@ class Receipts extends Controller{
         c.name AS customer_name,sp.amount,sp.payment_mode,sp.reference_no,
         CASE sp.payment_type WHEN 'security_deposit' THEN CONCAT('POS security deposit payment for ',s.sale_no) WHEN 'security_deposit_refund' THEN CONCAT('POS security deposit refund for ',s.sale_no) ELSE CONCAT('POS sale payment for ',s.sale_no) END AS notes,
         s.status,
-        CASE sp.payment_type WHEN 'security_deposit' THEN 'POS — Security Deposit' WHEN 'security_deposit_refund' THEN 'POS — Security Deposit Refund' ELSE CONCAT('POS — ',REPLACE(s.transaction_type,'_',' '),' / Sale Payment') END AS source
+        CASE sp.payment_type WHEN 'security_deposit' THEN 'POS — Security Deposit' WHEN 'security_deposit_refund' THEN 'POS — Security Deposit Refund' ELSE CONCAT('POS — ',REPLACE(s.transaction_type,'_',' '),' / Sale Payment') END AS source,
+        s.void_reason,s.voided_at,vu.full_name AS voided_by_name
  FROM sale_payments sp
  JOIN sales s ON s.id=sp.sale_id
  LEFT JOIN customers c ON c.id=s.customer_id
+ LEFT JOIN users vu ON vu.id=s.voided_by
  WHERE s.location_id=? AND sp.payment_mode <> 'credit'
 ) AS receipt_history
 ORDER BY receipt_at DESC,receipt_no DESC
-LIMIT 100",[$locationId,$locationId])->getResultArray()]);}
+LIMIT 100",[$locationId,$locationId])->getResultArray();
+  // Void: receipts posted on this screen only (POS payments are voided with their sale), for users with POS_VOID.
+  $canVoid=\App\Services\PermissionService::allows('POS_VOID');
+  $own=array_values(array_filter($receipts,static fn($r)=>!empty($r['receipt_id'])&&$r['status']==='posted'&&$r['source']==='Customer Receipts screen'));
+  $cashChoices=$canVoid?(new \App\Services\SalesService())->receiptCashChoices(array_map(static fn($r)=>['id'=>$r['receipt_id'],'payment_mode'=>$r['payment_mode'],'amount'=>$r['amount']],$own),$locationId):[];
+  return view('receipts/index',['title'=>'Customer Receipts','cashOpenedAt'=>(new CashService())->openSessionForLocation($locationId)['opened_at']??null,'customers'=>$customers,'customerBalances'=>$customerBalances,'receipts'=>$receipts,'canVoid'=>$canVoid,'cashChoices'=>$cashChoices]);}
+ /** Voids a customer receipt from the Receipt History list (same rules as the customer ledger void). */
+ public function void(int $id){
+  if($r=$this->guard())return $r;
+  try{
+   if(!\App\Services\PermissionService::allows('POS_VOID'))throw new \RuntimeException('You are not authorized to void receipts.');
+   $reason=trim((string)$this->request->getPost('void_reason'));
+   if(mb_strlen($reason)>255)throw new \RuntimeException('Void reason cannot exceed 255 characters.');
+   $cashTarget=(string)$this->request->getPost('cash_target');
+   if(!in_array($cashTarget,['original','current'],true))$cashTarget='';
+   (new \App\Services\SalesService())->voidCustomerReceipt($id,(int)session()->get('user_id'),(int)session()->get('location_id'),$reason,$cashTarget);
+   return redirect()->to('/receipts')->with('success','Receipt voided. The customer balance and any cash were reversed.');
+  }catch(\Throwable $e){
+   return redirect()->to('/receipts')->with('error',$e->getMessage());
+  }
+ }
  /** Printable receipt of one customer receipt posted at the current branch. */
  public function receipt(int $id){
   if($r=$this->guard())return $r;

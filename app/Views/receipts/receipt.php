@@ -18,7 +18,10 @@ $isVoided = $receipt['status'] !== 'posted';
 </div>
 <div class="rule"></div>
 <?php if ($isReprint): ?><div style="text-align:center;font-weight:700;letter-spacing:1px">*** REPRINT ***</div><?php endif; ?>
-<?php if ($isVoided): ?><div class="void">*** VOIDED ***</div><?php endif; ?>
+<?php if ($isVoided): ?><div class="void">*** VOIDED ***</div>
+<?php if (!empty($receipt['voided_at'])): ?><div class="row"><span>Voided On</span><span><?= esc(date('d M Y H:i', strtotime($receipt['voided_at']))) ?></span></div><?php endif; ?>
+<?php if (!empty($receipt['void_reason'])): ?><div class="row"><span>Void Reason</span><span><?= esc($receipt['void_reason']) ?></span></div><?php endif; ?>
+<?php endif; ?>
 <div class="row"><span>No.</span><span><?= esc($receipt['receipt_no']) ?></span></div>
 <div class="row"><span>Receive Date</span><span><?= esc(date('d M Y', strtotime($receipt['receipt_at']))) ?></span></div>
 <div class="row"><span>Customer</span><span><?= esc($receipt['customer_name']) ?></span></div>
