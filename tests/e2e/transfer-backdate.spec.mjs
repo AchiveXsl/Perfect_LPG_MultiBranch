@@ -90,3 +90,49 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   await switchBranch(page, hoName);
   await setSystemDate(page, null);
 });
+
+test('TB-02 receiving branch on a date before the dispatch: clear message, Confirm Receipt disabled', async ({ page }) => {
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await enterHo(page);
+  const hoName = (await page.locator('#branchSwitch').innerText()).trim();
+  await setSystemDate(page, back);
+  await page.goto('stock-transfers/new', { waitUntil: 'load' });
+  const to = page.locator('select[name="to_location_id"]');
+  const toName = (await to.locator('option:not([value=""])').first().innerText()).trim();
+  await to.selectOption({ label: toName });
+  let picked = false;
+  for (const kind of ['empty', 'filled']) {
+    const inputs = page.locator(`input[name$="[${kind}]"]`);
+    for (let i = 0; i < await inputs.count() && !picked; i++) {
+      if (Number(await inputs.nth(i).getAttribute('max')) > 0) { await inputs.nth(i).fill('1'); picked = true; }
+    }
+    if (picked) break;
+  }
+  expect(picked, 'a cylinder at the Head Office to transfer').toBe(true);
+  await page.fill('#transferDate', `${iso(back)}T10:00`);
+  await page.locator('#transferForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('dispatched');
+  const transferUrl = page.url();
+
+  // The receiving branch is one day before the dispatch.
+  const dayBefore = new Date(back); dayBefore.setDate(dayBefore.getDate() - 1);
+  await switchBranch(page, toName);
+  await setSystemDate(page, dayBefore);
+  await page.goto(transferUrl, { waitUntil: 'load' });
+  await expect(page.locator('#receiveTooEarly')).toContainText('Change the System Date to');
+  await expect(page.locator('#receiveForm button[type="submit"]')).toBeDisabled();
+
+  // On the dispatch date it can be received.
+  await setSystemDate(page, back);
+  await page.goto(transferUrl, { waitUntil: 'load' });
+  await expect(page.locator('#receiveTooEarly')).toHaveCount(0);
+  await page.locator('#receiveForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('received');
+
+  await setSystemDate(page, null);
+  await switchBranch(page, hoName);
+  await setSystemDate(page, null);
+});
