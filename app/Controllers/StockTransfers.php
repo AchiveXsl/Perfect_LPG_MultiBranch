@@ -133,8 +133,9 @@ class StockTransfers extends Controller
     {
         if ($r = $this->guard()) return $r;
         try {
-            $no = (new StockTransferService())->cancel($id, BranchContext::currentId(), (string) $this->request->getPost('reason'), (int) session()->get('user_id'));
-            return redirect()->to('/stock-transfers/' . $id)->with('success', 'Transfer ' . $no . ' cancelled. The cylinders are back in this branch\'s stock.');
+            $no = (new StockTransferService())->cancel($id, BranchContext::currentId(), (string) $this->request->getPost('reason'), (int) session()->get('user_id'), (string) $this->request->getPost('cancel_date'));
+            $at = (string) (Database::connect()->table('stock_transfers')->select('cancelled_at')->where('id', $id)->get()->getRowArray()['cancelled_at'] ?? '');
+            return redirect()->to('/stock-transfers/' . $id)->with('success', 'Transfer ' . $no . ' cancelled. The cylinders are back in this branch\'s stock from ' . ($at !== '' ? date('d M Y H:i', strtotime($at)) : 'now') . '.');
         } catch (\Throwable $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }

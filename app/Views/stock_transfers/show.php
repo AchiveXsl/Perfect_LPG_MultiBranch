@@ -80,14 +80,35 @@ $fmtAt = static fn(?string $at): string => $at ? date('d M Y H:i', strtotime($at
 </form>
 
 <?php if ($canCancel): ?>
-<form method="post" action="<?= site_url('stock-transfers/cancel/' . $t['id']) ?>" class="card shadow-sm border-danger-subtle" onsubmit="return confirm('Cancel this transfer? All cylinders return to this branch\'s stock.');">
-    <?= csrf_field() ?>
-    <div class="card-body row g-2 align-items-end">
-        <div class="col-md-8"><label class="form-label">Cancel transfer — reason</label><input name="reason" class="form-control" maxlength="255" required></div>
-        <div class="col-md-4 text-end"><button class="btn btn-outline-danger" type="submit"><i class="bi bi-x-circle me-1"></i>Cancel Transfer</button></div>
+<?php
+// A cancelled transfer never happened: the cylinders count as back from the dispatch time (default).
+// A later date is allowed if they really came back later, up to the end of the System Date.
+$minCancel = date('Y-m-d\TH:i', strtotime($t['dispatched_at']));
+$maxCancel = max(\App\Services\BranchContext::latestLocal(), $minCancel);
+?>
+<div class="card shadow-sm border-danger-subtle">
+    <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="small text-muted">Only possible until <?= esc($t['to_name']) ?> receives it.</div>
+        <button class="btn btn-outline-danger" type="button" id="cancelTransferBtn" data-bs-toggle="modal" data-bs-target="#cancelTransferModal"><i class="bi bi-x-circle me-1"></i>Cancel Transfer</button>
     </div>
-    <div class="card-footer small text-muted">Only possible until <?= esc($t['to_name']) ?> receives it.</div>
-</form>
+</div>
+<div class="modal fade" id="cancelTransferModal" tabindex="-1" aria-labelledby="cancelTransferTitle" aria-hidden="true">
+    <div class="modal-dialog"><div class="modal-content">
+        <form method="post" action="<?= site_url('stock-transfers/cancel/' . $t['id']) ?>" id="cancelTransferForm">
+            <?= csrf_field() ?>
+            <div class="modal-header"><h5 class="modal-title" id="cancelTransferTitle">Cancel transfer <?= esc($t['transfer_no']) ?></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+            <div class="modal-body">
+                <p class="small">All <?= count($t['items']) ?> cylinder(s) go back to <?= esc($t['from_name']) ?>'s stock.</p>
+                <label class="form-label" for="cancelDate">Back in stock from</label>
+                <input type="datetime-local" name="cancel_date" id="cancelDate" class="form-control" min="<?= esc($minCancel) ?>" max="<?= esc($maxCancel) ?>" value="<?= esc($minCancel) ?>" required>
+                <div class="form-text mb-3">Default: the dispatch time (<?= esc(date('d M Y H:i', strtotime($t['dispatched_at']))) ?>), as if the transfer never happened. Change it only if the cylinders came back later.</div>
+                <label class="form-label" for="cancelReason">Reason</label>
+                <input name="reason" id="cancelReason" class="form-control" maxlength="255" required>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button><button class="btn btn-danger" type="submit" id="cancelTransferConfirm"><i class="bi bi-x-circle me-1"></i>Cancel Transfer</button></div>
+        </form>
+    </div></div>
+</div>
 <?php endif; ?>
 
 <?php if ($canReceive): ?>
