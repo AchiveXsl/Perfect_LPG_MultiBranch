@@ -92,7 +92,8 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   // Sending all cylinders of that type back at 23:00, before the one just received (23:30) was moved:
   // refused, and the message names the cylinder and what moved it. Nothing is posted.
   await page.goto('stock-transfers/new', { waitUntil: 'load' });
-  await page.locator('select[name="to_location_id"]').selectOption({ label: hoName });
+  const hoValue = await page.locator('select[name="to_location_id"] option', { hasText: hoName }).first().getAttribute('value');
+  await page.locator('select[name="to_location_id"]').selectOption(hoValue);
   const all = page.locator(`input[name="${pickedName}"]`);
   await all.fill(await all.getAttribute('max'));
   await page.fill('#transferDate', `${iso(back)}T23:00`);
