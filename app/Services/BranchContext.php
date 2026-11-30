@@ -263,6 +263,23 @@ class BranchContext
         return str_replace(' ', 'T', substr(self::now($locationId), 0, 16));
     }
 
+    /**
+     * The latest time an entry may carry. Normally now(). On a back-dated System Date the whole day is
+     * already past, so any time up to 23:59:59 of that day is allowed (owner decision 2026-11-30: a
+     * transfer dispatched at 16:00 on the back date can be received the same day before 16:00 real time).
+     */
+    public static function latest(?int $locationId = null): string
+    {
+        $day = self::today($locationId);
+        return $day < date('Y-m-d') ? $day . ' 23:59:59' : self::now($locationId);
+    }
+
+    /** latest() in the form a datetime-local input takes (Y-m-dTH:i). */
+    public static function latestLocal(?int $locationId = null): string
+    {
+        return str_replace(' ', 'T', substr(self::latest($locationId), 0, 16));
+    }
+
     public static function nowTs(?int $locationId = null): int
     {
         return (int) strtotime(self::now($locationId));
