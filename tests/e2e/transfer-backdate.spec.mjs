@@ -89,17 +89,25 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   expect(await alertText(page)).toContain('received');
   await expect(page.locator('body')).toContainText(`${back.getDate().toString().padStart(2, '0')} `);
 
-  // Sending all cylinders of that type back at 23:00, before the one just received (23:30) was moved:
-  // refused, and the message names the cylinder and what moved it. Nothing is posted.
+  // Sending all cylinders of that type back at 23:00, before the one just received (23:30) arrived:
+  // the automatic pick only takes cylinders free at 23:00, so it is short by that one and says so. Nothing is posted.
   await page.goto('stock-transfers/new', { waitUntil: 'load' });
   const hoValue = await page.locator('select[name="to_location_id"] option', { hasText: hoName }).first().getAttribute('value');
   await page.locator('select[name="to_location_id"]').selectOption(hoValue);
   const all = page.locator(`input[name="${pickedName}"]`);
-  await all.fill(await all.getAttribute('max'));
+  const countOnBack = Number(await all.getAttribute('max'));
+  await all.fill(String(countOnBack));
   await page.fill('#transferDate', `${iso(back)}T23:00`);
   await page.locator('#transferForm button[type="submit"]').click();
   await page.waitForLoadState('load');
-  expect(await alertText(page)).toMatch(/The date cannot be before \d{2} \w{3} \d{4} \d{2}:\d{2}: cylinder \S+ was last moved then \(.+\)\. Choose that time or later\./);
+  expect(await alertText(page)).toMatch(/are in stock on \d{2} \w{3} \d{4} 23:00; \d+ requested\. Cylinders moved after that time cannot be sent on that date\./);
+
+  // A day earlier, the screen does not count the cylinder that only arrived on the back date.
+  const dayBefore = new Date(back); dayBefore.setDate(dayBefore.getDate() - 1);
+  await setSystemDate(page, dayBefore);
+  await page.goto('stock-transfers/new', { waitUntil: 'load' });
+  const countDayBefore = Number(await page.locator(`input[name="${pickedName}"]`).getAttribute('max'));
+  expect(countDayBefore, 'cylinders counted the day before').toBeLessThan(countOnBack);
 
   // Put both branches back on today.
   await setSystemDate(page, null);
