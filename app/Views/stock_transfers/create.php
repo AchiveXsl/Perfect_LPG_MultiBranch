@@ -27,7 +27,7 @@
             <div class="col-md-3">
                 <label class="form-label">Transfer date</label>
                 <input type="datetime-local" name="transfer_date" id="transferDate" class="form-control" min="<?= esc($earliestDate) ?>T00:00" max="<?= \App\Services\BranchContext::latestLocal() ?>" value="<?= esc(old('transfer_date') ?? \App\Services\BranchContext::nowLocal()) ?>">
-                <div class="form-text">From <?= esc(date('d M Y', strtotime($earliestDate))) ?> to now (Shop Settings).</div>
+                <div class="form-text">From <?= esc(date('d M Y', strtotime($earliestDate))) ?> (Shop Settings) to <?= \App\Services\BranchContext::isShifted() && \App\Services\BranchContext::today() < date('Y-m-d') ? esc(date('d M Y', strtotime(\App\Services\BranchContext::today()))) . ' 23:59' : 'now' ?>. Not before the cylinders' last stock movement.</div>
             </div>
             <div class="col-md-4">
                 <label class="form-label">Notes</label>

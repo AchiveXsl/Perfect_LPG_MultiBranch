@@ -54,7 +54,7 @@ class StockTransferService
      * The date and time a transfer step is recorded at: now when blank, otherwise the entered date (and time),
      * never in the future, never before the branch's earliest allowed date and never before $notBefore.
      */
-    public function resolveDate(?string $input, int $locationId, ?string $notBefore = null): string
+    public function resolveDate(?string $input, int $locationId, ?string $notBefore = null, string $notBeforeWhy = ''): string
     {
         $input = trim((string) $input);
         $now = \App\Services\BranchContext::now();
@@ -75,8 +75,26 @@ class StockTransferService
         if ($at < $earliest . ' 00:00:00') throw new RuntimeException('The transfer date cannot be before ' . date('d M Y', strtotime($earliest)) . ' (Shop Settings).');
         // The form has minutes only: a time in the same minute as notBefore (e.g. 16:15 for a dispatch at 16:15:34) means notBefore itself.
         if ($notBefore !== null && $at < $notBefore && substr($at, 0, 16) === substr($notBefore, 0, 16)) $at = $notBefore;
-        if ($notBefore !== null && $at < $notBefore) throw new RuntimeException('The date cannot be before ' . date('d M Y H:i', strtotime($notBefore)) . '.');
+        if ($notBefore !== null && $at < $notBefore) {
+            throw new RuntimeException('The date cannot be before ' . date('d M Y H:i', strtotime($notBefore))
+                . ($notBeforeWhy !== '' ? ': ' . $notBeforeWhy : '') . '. Choose that time or later.');
+        }
         return $at;
+    }
+
+    /** Readable name of a stock movement source, for date messages. */
+    private static function movementLabel(string $sourceType): string
+    {
+        $labels = [
+            'opening' => 'Opening Inventory', 'purchase' => 'Purchase', 'purchase_void' => 'Purchase void',
+            'sale' => 'Sale', 'sale_void' => 'Sale void', 'security_deposit' => 'Security Deposit',
+            'cylinder_return' => 'Cylinder Return', 'adjustment' => 'Stock Adjustment', 'wastage' => 'Gas Wastage',
+            'opening_cylinder' => 'Opening Inventory', 'opening_excel' => 'Opening Inventory import',
+            'stock_transfer' => 'Stock Transfer', 'transfer_in' => 'Stock Transfer received', 'transfer_out' => 'Stock Transfer sent',
+            'gas_decant' => 'Gas Decanting', 'cylinder_fill' => 'Fill / Empty Cylinders',
+            'old_issue' => 'Old Issued Cylinders',
+        ];
+        return $labels[$sourceType] ?? ucwords(str_replace('_', ' ', $sourceType));
     }
 
     public function dispatch(int $fromId, int $toId, array $byType, array $unitIds, string $notes, int $userId, ?string $date = null): array
@@ -129,9 +147,13 @@ class StockTransferService
 
             $no = 'TR' . date('YmdHis') . '-' . random_int(100, 999);
             // A cylinder cannot be sent before its last stock movement (e.g. before it was bought or returned).
-            $lastMove = $this->db->table('inventory_movements')->selectMax('movement_at', 'm')
-                ->whereIn('cylinder_unit_id', array_keys($units))->get()->getRowArray()['m'] ?? null;
-            $now = $this->resolveDate($date, $fromId, $lastMove ?: null);
+            // The message names the cylinder and what moved it, because the user picks counts, not cylinders.
+            $last = $this->db->table('inventory_movements m')->select('m.movement_at, m.source_type, u.unit_code')
+                ->join('cylinder_units u', 'u.id = m.cylinder_unit_id')
+                ->whereIn('m.cylinder_unit_id', array_keys($units))
+                ->orderBy('m.movement_at', 'DESC')->orderBy('m.id', 'DESC')->limit(1)->get()->getRowArray();
+            $lastWhy = $last ? 'cylinder ' . $last['unit_code'] . ' was last moved then (' . self::movementLabel((string) $last['source_type']) . ')' : '';
+            $now = $this->resolveDate($date, $fromId, $last['movement_at'] ?? null, $lastWhy);
             $this->db->table('stock_transfers')->insert([
                 'transfer_no' => $no, 'from_location_id' => $fromId, 'to_location_id' => $toId, 'status' => 'in_transit',
                 'dispatched_at' => $now, 'dispatched_by' => $userId, 'notes' => $notes !== '' ? $notes : null,
@@ -180,7 +202,7 @@ class StockTransferService
             if (!$t || (int) $t['to_location_id'] !== $atLocationId) throw new RuntimeException('Transfer not found at this branch.');
             if ($t['status'] !== 'in_transit') throw new RuntimeException('Transfer ' . $t['transfer_no'] . ' is already ' . str_replace('_', ' ', $t['status']) . '.');
             $items = $this->db->table('stock_transfer_items')->where('transfer_id', $transferId)->get()->getResultArray();
-            $now = $this->resolveDate($date, $atLocationId, (string) $t['dispatched_at']);
+            $now = $this->resolveDate($date, $atLocationId, (string) $t['dispatched_at'], 'the transfer was dispatched then');
             $summary = ['received' => 0, 'missing' => 0, 'gas_sent_kg' => 0.0, 'gas_received_kg' => 0.0];
             foreach ($items as $it) {
                 $itemId = (int) $it['id'];

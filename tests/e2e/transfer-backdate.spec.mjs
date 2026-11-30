@@ -53,14 +53,18 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   // Dispatch one cylinder (empty if any, else filled) to the first other branch at 23:30 on the back date.
   await page.goto('stock-transfers/new', { waitUntil: 'load' });
   await expect(page.locator('#transferDate')).toHaveAttribute('max', `${iso(back)}T23:59`);
+  // The hint names the back date's last minute, not "now".
+  await expect(page.locator('#transferDate + .form-text')).toContainText(' 23:59. Not before the cylinders');
   const to = page.locator('select[name="to_location_id"]');
   const toName = (await to.locator('option:not([value=""])').first().innerText()).trim();
   await to.selectOption({ label: toName });
-  let picked = false;
+  let picked = false, pickedName = '';
   for (const kind of ['empty', 'filled']) {
     const inputs = page.locator(`input[name$="[${kind}]"]`);
     for (let i = 0; i < await inputs.count() && !picked; i++) {
-      if (Number(await inputs.nth(i).getAttribute('max')) > 0) { await inputs.nth(i).fill('1'); picked = true; }
+      if (Number(await inputs.nth(i).getAttribute('max')) > 0) {
+        await inputs.nth(i).fill('1'); picked = true; pickedName = await inputs.nth(i).getAttribute('name');
+      }
     }
     if (picked) break;
   }
@@ -84,6 +88,17 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('received');
   await expect(page.locator('body')).toContainText(`${back.getDate().toString().padStart(2, '0')} `);
+
+  // Sending all cylinders of that type back at 23:00, before the one just received (23:30) was moved:
+  // refused, and the message names the cylinder and what moved it. Nothing is posted.
+  await page.goto('stock-transfers/new', { waitUntil: 'load' });
+  await page.locator('select[name="to_location_id"]').selectOption({ label: hoName });
+  const all = page.locator(`input[name="${pickedName}"]`);
+  await all.fill(await all.getAttribute('max'));
+  await page.fill('#transferDate', `${iso(back)}T23:00`);
+  await page.locator('#transferForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toMatch(/The date cannot be before \d{2} \w{3} \d{4} \d{2}:\d{2}: cylinder \S+ was last moved then \(.+\)\. Choose that time or later\./);
 
   // Put both branches back on today.
   await setSystemDate(page, null);
@@ -128,6 +143,12 @@ test('TB-02 receiving branch on a date before the dispatch: clear message, Confi
   await setSystemDate(page, back);
   await page.goto(transferUrl, { waitUntil: 'load' });
   await expect(page.locator('#receiveTooEarly')).toHaveCount(0);
+  // A time before the dispatch (10:00), sent past the browser check: the server says why.
+  await page.locator('#receiveDate').evaluate((el, v) => { el.removeAttribute('min'); el.value = v; }, `${iso(back)}T09:00`);
+  await page.locator('#receiveForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain(`10:00: the transfer was dispatched then. Choose that time or later.`);
+  await page.goto(transferUrl, { waitUntil: 'load' });
   await page.locator('#receiveForm button[type="submit"]').click();
   await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('received');
