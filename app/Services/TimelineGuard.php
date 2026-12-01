@@ -145,8 +145,9 @@ class TimelineGuard
                 $what = ['transfer_out' => 'Dispatch of transfer ', 'transfer_in' => 'Receipt of transfer ', 'transfer_back' => 'Return of transfer '][$sourceType];
                 return ['label' => $what . ($t['transfer_no'] ?? '#' . $sourceId), 'url' => site_url('stock-transfers/' . $sourceId)];
             case 'gas_decant':
+            case 'gas_decant_void':
                 $d = $one('SELECT decant_no FROM gas_decants WHERE id = ?');
-                return ['label' => 'Gas decanting ' . ($d['decant_no'] ?? '#' . $sourceId), 'url' => site_url('inventory/decant')];
+                return ['label' => ($sourceType === 'gas_decant_void' ? 'Void of gas decanting ' : 'Gas decanting ') . ($d['decant_no'] ?? '#' . $sourceId), 'url' => site_url('inventory/decant')];
             case 'cylinder_fill':
                 return ['label' => 'Fill / empty cylinders #' . $sourceId, 'url' => site_url('inventory/fill-empty')];
             case 'adjustment':

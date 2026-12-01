@@ -245,14 +245,16 @@ This repository started from AchiveXsl/Faizi_Traders and adds multi-branch suppo
 - Only `cylinder_types.code` is unique. Several types may share one capacity (migration 047 drops the capacity unique index).
 - Never look a cylinder type up by capacity: stock, rates, costs, sales and imports all use `cylinder_type_id` or `code`.
 
-## Gas Decanting (owner decision 2026-11-23)
-Screen: Inventory → Gas Decanting (`/inventory/decant`), permission `GAS_DECANT` (Admin and Manager by default).
-- Moves gas from one filled shop cylinder (source) into one or more empty / part-filled shop cylinders (targets) of the same branch, e.g. 20 KG from a 45 kg cylinder into 2 × 10 kg cylinders.
-- Total gas never changes: source loses exactly what the targets gain. A target cannot exceed its capacity; the source cannot give more than it holds.
-- Targets become `filled`; a source left with 0 KG becomes `empty`.
-- Each decanting has a number (DC...), header `gas_decants` and lines `gas_decant_items`, linked stock movements (`source_type='gas_decant'`) and an audit entry.
-- Gas cost stays correct automatically: gas cost layers are per branch in KG for all cylinder types together, so moving gas between cylinders of one branch does not change them.
-- Only stock changes: no sale, purchase, cash or customer effect. Cylinders in custody, in transit or sold cannot be used.
+## Gas Decanting (owner decisions 2026-11-23, 2026-12-01)
+Screen: Inventory → Gas Decanting (`/inventory/decant`), permission `GAS_DECANT` (Admin and Manager by default). Code: `GasDecantService` (`plan`, `decant`, `void`), migration 057. Tests: `tests/e2e/decant.spec.mjs` (DC-01..03).
+- Chosen by **type and count**: one or more source rows (type + how many) and target rows (type + how many, fill to full or KG each). "Choose exact cylinders" ticks specific units instead.
+- Sources give in row order, part-filled (least gas) first within a type; cylinders not needed are left untouched. Targets: part-filled topped up first, then empty. One cylinder is never both.
+- **Gas lost**: total KG or KG per filled cylinder, reason required. Sources give = into targets + loss. The loss leaves gas stock, consumes the gas cost layers (branch cost method, `CostService::consumeGasLoss`, parts kept in `gas_decants.loss_cost_layers`) and is written to `inventory_wastage_logs` (`source_type='gas_decant'`). More than 3% of the KG moved only warns.
+- The Check panel is the server plan (`GET inventory/decant/preview`, JSON); Save posts the same rows and re-checks the locked cylinders.
+- Header `gas_decants` (`total_kg` = KG into targets, `loss_kg`, `status`, void columns; `source_unit_id` = first source), sources `gas_decant_sources`, targets `gas_decant_items`, movements `source_type='gas_decant'`, audit DECANT.
+- Lists and auto pick use cylinders free at the System Date (`TimelineGuard::freeAtSql`).
+- **Void** with a reason: mirrors every movement at its own date (`gas_decant_void`), restores each cylinder's gas and status and the loss cost layers, deletes its wastage log row. Refused while a cylinder involved moved again later, and for old decantings without stock movements.
+- No sale, purchase, cash or customer effect. Cylinders in custody, in transit or sold cannot be used.
 
 ## Loans (owner decision 2026-11-24)
 Screen: Cash & Expenses → Loans (`/loans`), permission `LOAN_MANAGE` (Admin by default), migration 048. Code: `LoanService`, `Loans` controller.
