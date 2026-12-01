@@ -214,15 +214,13 @@ test('TB-02 receiving branch on a date before the dispatch: clear message, Confi
   await setSystemDate(page, back);
   await page.goto(transferUrl, { waitUntil: 'load' });
   await expect(page.locator('#receiveTooEarly')).toHaveCount(0);
-  // A time before the dispatch (10:00), sent past the browser check: the server says why.
+  // A time before the dispatch (10:00) on the same back date, sent past the browser check: a back-dated entry
+  // ignores the clock time (owner decision 2026-12-01), so it is received and recorded at the dispatch time.
   await page.locator('#receiveDate').evaluate((el, v) => { el.removeAttribute('min'); el.value = v; }, `${iso(back)}T09:00`);
   await page.locator('#receiveForm button[type="submit"]').click();
   await page.waitForLoadState('load');
-  expect(await alertText(page)).toContain(`10:00: the transfer was dispatched then. Choose that time or later.`);
-  await page.goto(transferUrl, { waitUntil: 'load' });
-  await page.locator('#receiveForm button[type="submit"]').click();
-  await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('received');
+  await expect(page.locator('body')).not.toContainText(`${String(back.getDate()).padStart(2, '0')} ${back.toLocaleString('en-GB', { month: 'short' })} ${back.getFullYear()} 09:00`);
 
   await setSystemDate(page, null);
   await switchBranch(page, hoName);

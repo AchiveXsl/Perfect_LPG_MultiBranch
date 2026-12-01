@@ -16,9 +16,9 @@ Spec: `tests/e2e/systemdate.spec.mjs`. Run headed: `npx playwright test tests/e2
 | SD-09 | Each branch keeps its own System Date | PASS (full run with 2 branches; skips on a 1-branch DB) |
 | SD-10 | System Date changes are in the audit log | PASS |
 | SD-11 | Default (one session per day off): a session stays open across dates and takes back-dated cash | PASS |
-| SD-12 | Back date ignores the time: an entry at 18:00 (later than the real clock is fine), then a 17:00 sale on the same back date uses that cylinder; POS shows all KG left; voids restore it | NOT RUN |
-| SD-13 | Today keeps the time check: a sale at 00:01 today cannot use a cylinder a sale at the current time today moved | NOT RUN |
-| TB-01 (transfer-backdate.spec) | Changed 2026-12-01: sending back at 23:00 before the 23:30 receipt on the same date is accepted and recorded at the receipt time, then cancelled | NOT RUN |
+| SD-12 | Back date ignores the time: an entry at 18:00 (later than the real clock is fine), then a 17:00 sale on the same back date uses that cylinder; POS shows all KG left; voids restore it | PASS |
+| SD-13 | Today keeps the time check: a sale at 00:01 today cannot use a cylinder a sale at the current time today moved | PASS |
+| TB-01, TB-02 (transfer-backdate.spec) | Changed 2026-12-01: on a back date a dispatch / receipt earlier than the last movement on the same date is accepted and recorded at that movement time (TB-01 send-back then cancel, TB-02 receipt at 09:00 for a 10:00 dispatch) | PASS |
 
 ## Progress
 | Date | Run | Result | Notes |
@@ -32,3 +32,4 @@ Spec: `tests/e2e/systemdate.spec.mjs`. Run headed: `npx playwright test tests/e2
 | 2026-11-30 | Customer receipt void from Receipt History + stored void details (migration 056), receipt void only (owner scope) | receipt-void RV-01..08 **8/8 PASS** on Railway | Run on the Railway deploy (no local MySQL). Migration 056 ran there via the login migration page. RV-05..08 new. Helpers search DataTables / show 100 rows so re-runs on a used DB find their rows. systemdate and runtime not part of this scope. |
 | 2026-11-30 | Transfer Cancel popup: "Back in stock from", default = dispatch time (PR #21) | transfer-backdate TB-01..03 **3/3 PASS** on Railway (4cc9a16) | TB-03 new: dispatch on a back date, cancel with System Date on today (popup defaults to the dispatch time), re-send the same cylinder on the back date. No migration. |
 | 2026-12-01 | Gas Decanting by type and count, gas lost, void (PR #23, #24, migration 057) | decant DC-01..03 **3/3 PASS**, transfer-backdate TB-01..03 **3/3 PASS** on Railway (487e616) | Migration 057 ran via the login migration page. First run DC-02 failed: a stale preview reply overwrote the Check panel; fixed in PR #24 (only the latest reply renders), rerun 3/3. |
+| 2026-12-01 | Back-dated transactions: stock check by date, not time (PR #28, includes #27) | systemdate **14/14 PASS** (SD-00..06 run 2, SD-00 + SD-07..13 run 3, SD-10 run 4), transfer-backdate **3/3 PASS**, decant DC-01..04 **4/4 PASS** on Railway (cbb442d); multibranch **not run** | Test-only fixes: SD-00 turns POS source cylinder selection off (on in Railway Head Office) and restores it, re-run on the same day accepts the existing opening entry; SD-10 searches the paged audit table; TB-02 expects the new back-date rule. SD-07 run 2 failed once on a dropped Railway connection (socket hang up), passed on rerun. multibranch MB-00 needs a fresh DB with only the Head Office (Railway already has Branch 2), so it cannot run there. |
