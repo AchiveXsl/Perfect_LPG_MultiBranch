@@ -91,7 +91,7 @@ class StockTransferService
             'cylinder_return' => 'Cylinder Return', 'adjustment' => 'Stock Adjustment', 'wastage' => 'Gas Wastage',
             'opening_cylinder' => 'Opening Inventory', 'opening_excel' => 'Opening Inventory import',
             'stock_transfer' => 'Stock Transfer', 'transfer_in' => 'Stock Transfer received', 'transfer_out' => 'Stock Transfer sent',
-            'gas_decant' => 'Gas Decanting', 'cylinder_fill' => 'Fill / Empty Cylinders',
+            'gas_decant' => 'Gas Decanting', 'gas_decant_void' => 'Gas Decanting void', 'cylinder_fill' => 'Fill / Empty Cylinders',
             'old_issue' => 'Old Issued Cylinders',
         ];
         return $labels[$sourceType] ?? ucwords(str_replace('_', ' ', $sourceType));

@@ -254,6 +254,28 @@ class CostService
         }
     }
 
+    /**
+     * Gas lost from stock (e.g. during decanting): takes the KG out of the branch's gas layers with its cost
+     * method, so the layers keep matching the gas on hand. Returns the parts used, to give back on a void.
+     * Call ensureReady() before the posting transaction starts.
+     * @return array<int,array{layer_id:?int,qty:float,unit_cost:float}>
+     */
+    public function consumeGasLoss(int $locationId, float $kg): array
+    {
+        if ($kg <= 0.00001) return [];
+        return $this->consume($locationId, 'gas', null, $kg, $this->method($locationId));
+    }
+
+    /** Puts quantity taken by consumeGasLoss() back into its layers. */
+    public function restoreParts(array $parts): void
+    {
+        foreach ($parts as $p) {
+            if (!empty($p['layer_id'])) {
+                $this->db->query("UPDATE cost_layers SET qty_left=LEAST(qty_left+?,qty_in) WHERE id=? AND status='active'", [(float) $p['qty'], (int) $p['layer_id']]);
+            }
+        }
+    }
+
     /** A sale was voided: the quantity it consumed goes back into the layers. */
     public function reverseSale(int $saleId): void
     {
