@@ -185,10 +185,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         box.innerHTML = html || '<div class="text-muted small">Choose the cylinders to see what will happen.</div>';
     };
+    let reqNo = 0;
     const refresh = () => {
         const data = new FormData(form); data.delete('<?= csrf_token() ?>'); data.delete('notes');
+        // Only the latest request may update the panel: an older reply can arrive after a newer one.
+        const n = ++reqNo;
         fetch(PREVIEW + '?' + new URLSearchParams(data).toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-            .then(r => r.json()).then(render).catch(() => { lastOk = false; save.disabled = true; });
+            .then(r => r.json()).then(p => { if (n === reqNo) render(p); })
+            .catch(() => { if (n === reqNo) { lastOk = false; save.disabled = true; } });
     };
     const schedule = () => { save.disabled = true; clearTimeout(timer); timer = setTimeout(refresh, 250); };
     window.lpgDecantRefresh = refresh;
