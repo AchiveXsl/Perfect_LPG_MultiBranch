@@ -39,7 +39,7 @@ class GasDecant extends Controller
     {
         if ($r = $this->guard()) return $r;
         $loc = BranchContext::currentId();
-        return $this->response->setJSON((new GasDecantService())->plan($loc, $this->input(), BranchContext::now($loc)));
+        return $this->response->setJSON((new GasDecantService())->plan($loc, $this->input(), BranchContext::latest($loc)));
     }
 
     public function save()
