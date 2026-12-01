@@ -22,7 +22,8 @@ class PurchaseService{
   $d=\DateTime::createFromFormat('!Y-m-d H:i:s',$input);
   if(!$d||$d->format('Y-m-d H:i:s')!==$input)throw new RuntimeException('Invalid purchase date and time.');
   $ts=$d->getTimestamp();
-  if($ts>$now+300)throw new RuntimeException('Purchase date and time cannot be in the future.');
+  // On a back-dated System Date the whole day is past: any time up to 23:59:59 of it (BranchContext::latest).
+  if($ts>max($now+300,(int)strtotime(\App\Services\BranchContext::latest())))throw new RuntimeException('Purchase date and time cannot be in the future.');
   if($ts>=$now-600)return [date('Y-m-d H:i:s',$now),null];
   if(substr($input,0,10)>=date('Y-m-d',$now))return [$input,null];
   $reason=trim((string)($p['backdate_reason']??''));

@@ -64,7 +64,9 @@ class SalesService
         $transactionAt=str_replace('T',' ',trim((string)(($payload['transaction_at']??'')?:\App\Services\BranchContext::now())));
         $transactionTs=strtotime($transactionAt);
         if($transactionTs===false) throw new RuntimeException('Invalid transaction date/time.');
-        if($transactionTs>\App\Services\BranchContext::nowTs()+self::FUTURE_GRACE_SECONDS) throw new RuntimeException('Transaction date/time cannot be in the future.');
+        // On a back-dated System Date the whole day is past: any time up to 23:59:59 of it (BranchContext::latest),
+        // e.g. a 17:00 sale entered at 11:00 real time (owner decision 2026-12-01).
+        if($transactionTs>max(\App\Services\BranchContext::nowTs()+self::FUTURE_GRACE_SECONDS,(int)strtotime(\App\Services\BranchContext::latest()))) throw new RuntimeException('Transaction date/time cannot be in the future.');
         $transactionTs=RateResolver::pricingTime($transactionTs);
         $transactionAt=date('Y-m-d H:i:s',$transactionTs);
         $this->backdated=$transactionTs<\App\Services\BranchContext::nowTs()-self::BACKDATE_GRACE_SECONDS;

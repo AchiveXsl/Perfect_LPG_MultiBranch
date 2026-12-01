@@ -275,6 +275,82 @@ test('SD-08 the POS only offers stock that was free on the System Date', async (
   await setSystemDate(page, null);
 });
 
+test('SD-12 back date: stock is checked by date, not time, so a cylinder moved later that day is still usable', async ({ page }) => {
+  // Owner decision 2026-12-01: on a back-dated System Date stock is validated by date only. A 17:00 sale may
+  // use a cylinder that an 18:00 entry of the same day already moved (the owner's example: stock received at
+  // 6 PM, sale entered at 5 PM). Any time of the back date is allowed, even later than the real clock.
+  // Before the change the cylinder was hidden from the 17:00 allocation and the sale failed for lack of stock.
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await login(page);
+  await setSystemDate(page, null);
+  await closeOpenCash(page);
+  await setSystemDate(page, back);
+  await openCash(page);
+  const t = await stockedType(page);
+  test.skip(!t || t[1] < 2, 'Needs at least 2 KG of filled stock free on the back date.');
+  const [typeId, kg] = t;
+
+  // 1 KG at 18:00 on the back date (allowed even when the real clock is earlier than 18:00).
+  const late = await postWalkinGas(page, typeId, 1, 300, `${iso(back)}T18:00`);
+  expect(late.json.success, JSON.stringify(late.json)).toBeTruthy();
+
+  // The POS offers every KG left, including what is left in the cylinder that sale used.
+  const after = await stockedType(page);
+  expect(after && after[0] === typeId ? Number(after[1].toFixed(3)) : -1).toBe(Number((kg - 1).toFixed(3)));
+
+  // Selling all of it at 17:00 the same day must use that cylinder too: allowed, no conflict popup.
+  const rest = Number((kg - 1).toFixed(3));
+  const early = await postWalkinGas(page, typeId, rest, 300, `${iso(back)}T17:00`);
+  expect(early.conflict, 'no System Date conflict').toBe('');
+  expect(early.json.success, JSON.stringify(early.json)).toBeTruthy();
+
+  // Put the stock back: void the 17:00 sale, then the 18:00 one (same back date, so no conflict).
+  for (const id of [early.json.id, late.json.id]) {
+    const token = await csrf(page);
+    await page.evaluate(({ id, token }) => {
+      const f = document.createElement('form');
+      f.method = 'post'; f.action = 'sales/void/' + id;
+      f.innerHTML = `<input name="csrf_test_name" value="${token}"><input name="void_reason" value="SD-12 cleanup">`;
+      document.body.appendChild(f); f.submit();
+    }, { id, token });
+    await page.waitForLoadState('load');
+    await expect(page.locator('#lpgConflictModal')).toHaveCount(0);
+    await expect(page.locator('.alert-success').filter({ hasText: 'voided successfully' })).toHaveCount(1);
+  }
+  const restored = await stockedType(page);
+  expect(restored && restored[0] === typeId ? Number(restored[1].toFixed(3)) : -1).toBe(Number(kg.toFixed(3)));
+});
+
+test('SD-13 today keeps the time check: an earlier time today cannot use a cylinder moved later today', async ({ page }) => {
+  // Only back-dated transactions ignore the clock time (owner decision 2026-12-01).
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await login(page);
+  await setSystemDate(page, null);
+  await closeOpenCash(page);
+  await openCash(page);
+  const t = await stockedType(page);
+  const clock = new Date();
+  test.skip(!t || t[1] < 2 || clock.getHours() < 1, 'Needs 2 KG of filled stock and a clock after 01:00.');
+  const [typeId, kg] = t;
+  const first = await postWalkinGas(page, typeId, 1, 300, `${iso(clock)}T${pad(clock.getHours())}:${pad(clock.getMinutes())}`);
+  expect(first.json.success, JSON.stringify(first.json)).toBeTruthy();
+  // All the KG left, at 00:01 today: it needs the cylinder the first sale moved later today, so it is refused.
+  const early = await postWalkinGas(page, typeId, Number((kg - 1).toFixed(3)), 300, `${iso(clock)}T00:01`);
+  expect(early.json.success, 'an earlier time today must not use a cylinder moved later today').toBeFalsy();
+  // Clean up: void the first sale.
+  const token = await csrf(page);
+  await page.evaluate(({ id, token }) => {
+    const f = document.createElement('form');
+    f.method = 'post'; f.action = 'sales/void/' + id;
+    f.innerHTML = `<input name="csrf_test_name" value="${token}"><input name="void_reason" value="SD-13 cleanup">`;
+    document.body.appendChild(f); f.submit();
+  }, { id: first.json.id, token });
+  await page.waitForLoadState('load');
+  await expect(page.locator('.alert-success').filter({ hasText: 'voided successfully' })).toHaveCount(1);
+});
+
 test('SD-09 each branch has its own System Date', async ({ page }) => {
   await login(page);
   const branches = await page.locator('.dropdown-menu button.dropdown-item').count();

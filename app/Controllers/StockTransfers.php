@@ -50,6 +50,8 @@ class StockTransfers extends Controller
         $units = $db->table('cylinder_units')
             ->select('id, cylinder_type_id, unit_code, status, gas_weight_kg')
             ->where('location_id', $loc)->whereIn('status', ['filled', 'empty'])->where('custody_customer_id IS NULL', null, false)
+            // Only cylinders free on the System Date (no movement on a later date), like every other pick list.
+            ->where('1=1' . \App\Services\TimelineGuard::freeAtSql('cylinder_units', BranchContext::latest($loc)), null, false)
             ->orderBy('cylinder_type_id')->orderBy('status')->orderBy('gas_weight_kg', 'DESC')->orderBy('id')
             ->get()->getResultArray();
         $byType = [];

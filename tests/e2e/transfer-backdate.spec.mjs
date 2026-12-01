@@ -89,8 +89,9 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   expect(await alertText(page)).toContain('received');
   await expect(page.locator('body')).toContainText(`${back.getDate().toString().padStart(2, '0')} `);
 
-  // Sending all cylinders of that type back at 23:00, before the one just received (23:30) was moved:
-  // refused, and the message names the cylinder and what moved it. Nothing is posted.
+  // Sending all cylinders of that type back at 23:00, before the one just received (23:30) was moved.
+  // Stock is checked by date, not time (owner decision 2026-12-01): same date, so it is accepted and
+  // recorded at 23:30, right after the receipt. Then cancel it (default = its dispatch time) to clean up.
   await page.goto('stock-transfers/new', { waitUntil: 'load' });
   const hoValue = await page.locator('select[name="to_location_id"] option', { hasText: hoName }).first().getAttribute('value');
   await page.locator('select[name="to_location_id"]').selectOption(hoValue);
@@ -99,7 +100,16 @@ test('TB-01 back-dated transfer dispatched at 23:30 is received on the same back
   await page.fill('#transferDate', `${iso(back)}T23:00`);
   await page.locator('#transferForm button[type="submit"]').click();
   await page.waitForLoadState('load');
-  expect(await alertText(page)).toMatch(/The date cannot be before \d{2} \w{3} \d{4} \d{2}:\d{2}: cylinder \S+ was last moved then \(.+\)\. Choose that time or later\./);
+  expect(await alertText(page)).toContain('dispatched');
+  await page.locator('#cancelTransferBtn').click();
+  await expect(page.locator('#cancelTransferModal')).toBeVisible();
+  // The dispatch was recorded at the receipt time (23:30, or later if the real clock was past it), not 23:00.
+  const sentAt = await page.locator('#cancelDate').inputValue();
+  expect(sentAt.startsWith(`${iso(back)}T`) && sentAt >= `${iso(back)}T23:30`, `dispatch recorded at ${sentAt}`).toBe(true);
+  await page.fill('#cancelReason', 'TB-01 cleanup');
+  await page.locator('#cancelTransferConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('cancelled');
 
   // Put both branches back on today.
   await setSystemDate(page, null);

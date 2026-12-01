@@ -18,7 +18,7 @@ class InventoryControls extends Controller
   $filterTo=$this->request->getGet('to') ?: '';
   $filterTypeRaw=$this->request->getGet('cylinder_type_id');
   $filterType=$filterTypeRaw!==null && $filterTypeRaw!=='' ? (int)$filterTypeRaw : null;
-  $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.gas_weight_kg,ct.code,ct.name')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where(['cu.location_id'=>$loc,'cu.status'=>'filled'])->where('cu.gas_weight_kg >',0)->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
+  $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.gas_weight_kg,ct.code,ct.name')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where(['cu.location_id'=>$loc,'cu.status'=>'filled'])->where('cu.gas_weight_kg >',0)->where('1=1'.\App\Services\TimelineGuard::freeAtSql('cu',\App\Services\BranchContext::latest($loc)),null,false)->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
   $rows=$svc->wastage($loc,$filterFrom ?: null,$filterTo ?: null,$filterType);
   return view('inventory/controls',['title'=>'Inventory Controls & Wastage','types'=>$types,'policies'=>$policies,'units'=>$units,'rows'=>$rows,'filterFrom'=>$filterFrom,'filterTo'=>$filterTo,'filterType'=>$filterTypeRaw ?? '']);
  }
@@ -34,7 +34,7 @@ class InventoryControls extends Controller
   if(!\App\Services\PermissionService::allows('GAS_WASTAGE_MANAGE')) return $this->response->setStatusCode(403)->setBody('Forbidden');
   $db=Database::connect(); $loc=(int)session()->get('location_id');
   $types=$db->table('cylinder_types')->where('is_active',1)->orderBy('sort_order')->get()->getResultArray();
-  $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.gas_weight_kg,ct.code,ct.name')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where(['cu.location_id'=>$loc,'cu.status'=>'filled'])->where('cu.gas_weight_kg >',0)->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
+  $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.gas_weight_kg,ct.code,ct.name')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where(['cu.location_id'=>$loc,'cu.status'=>'filled'])->where('cu.gas_weight_kg >',0)->where('1=1'.\App\Services\TimelineGuard::freeAtSql('cu',\App\Services\BranchContext::latest($loc)),null,false)->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
   $filterFrom=(string)($this->request->getGet('from') ?? ''); $filterTo=(string)($this->request->getGet('to') ?? ''); $filterType=(string)($this->request->getGet('cylinder_type_id') ?? '');
   $typeId=$filterType!==''?(int)$filterType:null;
   $svc=new InventoryControlService(); $rows=$svc->wastage($loc,$filterFrom ?: null,$filterTo ?: null,$typeId);
