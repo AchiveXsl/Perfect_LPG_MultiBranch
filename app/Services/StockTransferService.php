@@ -74,7 +74,10 @@ class StockTransferService
         $earliest = $this->earliestDate($locationId);
         if ($at < $earliest . ' 00:00:00') throw new RuntimeException('The transfer date cannot be before ' . date('d M Y', strtotime($earliest)) . ' (Shop Settings).');
         // The form has minutes only: a time in the same minute as notBefore (e.g. 16:15 for a dispatch at 16:15:34) means notBefore itself.
-        if ($notBefore !== null && $at < $notBefore && substr($at, 0, 16) === substr($notBefore, 0, 16)) $at = $notBefore;
+        // A back-dated time ignores the clock (owner decision 2026-12-01, see TimelineGuard): an earlier time on the same
+        // back date as notBefore (e.g. 10:00 for a cylinder last moved at 15:00 that day) is recorded at notBefore, right after it.
+        if ($notBefore !== null && $at < $notBefore
+            && (substr($at, 0, 16) === substr($notBefore, 0, 16) || (TimelineGuard::isBackDated($at) && substr($at, 0, 10) === substr($notBefore, 0, 10)))) $at = $notBefore;
         if ($notBefore !== null && $at < $notBefore) {
             throw new RuntimeException('The date cannot be before ' . date('d M Y H:i', strtotime($notBefore))
                 . ($notBeforeWhy !== '' ? ': ' . $notBeforeWhy : '') . '. Choose that time or later.');
@@ -92,7 +95,7 @@ class StockTransferService
             'opening_cylinder' => 'Opening Inventory', 'opening_excel' => 'Opening Inventory import',
             'stock_transfer' => 'Stock Transfer', 'transfer_in' => 'Stock Transfer received', 'transfer_out' => 'Stock Transfer sent',
             'gas_decant' => 'Gas Decanting', 'gas_decant_void' => 'Gas Decanting void', 'cylinder_fill' => 'Fill / Empty Cylinders',
-            'old_issue' => 'Old Issued Cylinders',
+            'old_issue' => 'Old Issued Cylinders', 'transfer_back' => 'Stock Transfer returned to sender',
         ];
         return $labels[$sourceType] ?? ucwords(str_replace('_', ' ', $sourceType));
     }
@@ -125,6 +128,8 @@ class StockTransferService
                 if (count($units) !== count($unitIds)) throw new RuntimeException('One or more selected cylinders could not be found. Refresh and try again.');
             }
             // Then counts per cylinder type: full cylinders first for filled stock, oldest first for empties.
+            $pickTs = trim((string) $date) !== '' ? strtotime(str_replace('T', ' ', trim((string) $date))) : false;
+            $pickAt = $pickTs !== false ? date('Y-m-d H:i:s', $pickTs) : BranchContext::now($fromId);
             foreach ($byType as $typeId => $want) {
                 $typeId = (int) $typeId;
                 foreach (['filled' => (int) ($want['filled'] ?? 0), 'empty' => (int) ($want['empty'] ?? 0)] as $status => $count) {
@@ -133,12 +138,16 @@ class StockTransferService
                     $order = $status === 'filled' ? 'gas_weight_kg DESC, id ASC' : 'id ASC';
                     $exclude = $units ? ' AND id NOT IN (' . implode(',', array_map('intval', array_keys($units))) . ')' : '';
                     $rows = $this->db->query(
-                        "SELECT * FROM cylinder_units WHERE location_id=? AND cylinder_type_id=? AND status=? AND custody_customer_id IS NULL{$exclude} ORDER BY {$order} LIMIT {$count} FOR UPDATE",
+                        "SELECT * FROM cylinder_units WHERE location_id=? AND cylinder_type_id=? AND status=? AND custody_customer_id IS NULL{$exclude}"
+                        // Only cylinders free at the dispatch time (a back date: no movement on a later date; TimelineGuard).
+                        . TimelineGuard::freeAtSql('cylinder_units', $pickAt)
+                        . " ORDER BY {$order} LIMIT {$count} FOR UPDATE",
                         [$fromId, $typeId, $status]
                     )->getResultArray();
                     if (count($rows) < $count) {
                         $type = $this->db->table('cylinder_types')->select('name')->where('id', $typeId)->get()->getRowArray();
-                        throw new RuntimeException('Only ' . count($rows) . ' ' . $status . ' ' . ($type['name'] ?? 'cylinder') . ' cylinder(s) are in stock; ' . $count . ' requested.');
+                        throw new RuntimeException('Only ' . count($rows) . ' ' . $status . ' ' . ($type['name'] ?? 'cylinder') . ' cylinder(s) are in stock on '
+                            . date('d M Y', strtotime($pickAt)) . ' (cylinders moved after that ' . (TimelineGuard::isBackDated($pickAt) ? 'date' : 'time') . ' cannot be sent then); ' . $count . ' requested.');
                     }
                     foreach ($rows as $u) $units[(int) $u['id']] = $u;
                 }
@@ -261,8 +270,10 @@ class StockTransferService
         $ts = strtotime(str_replace('T', ' ', $input));
         if ($ts === false) throw new RuntimeException('Invalid cancel date.');
         $at = date('Y-m-d H:i:s', $ts);
-        // The form has minutes only: the dispatch minute means the dispatch time itself.
-        if ($at < $dispatchedAt && substr($at, 0, 16) === substr($dispatchedAt, 0, 16)) $at = $dispatchedAt;
+        // The form has minutes only: the dispatch minute means the dispatch time itself. On a back date the clock is
+        // ignored (owner decision 2026-12-01): an earlier time on the dispatch date also means the dispatch time.
+        if ($at < $dispatchedAt && (substr($at, 0, 16) === substr($dispatchedAt, 0, 16)
+            || (TimelineGuard::isBackDated($at) && substr($at, 0, 10) === substr($dispatchedAt, 0, 10)))) $at = $dispatchedAt;
         if ($at < $dispatchedAt) {
             throw new RuntimeException('The cancel date cannot be before ' . date('d M Y H:i', strtotime($dispatchedAt))
                 . ': the transfer was dispatched then. Choose that time or later.');

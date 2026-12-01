@@ -161,8 +161,12 @@ class Reports extends Controller
         $scope = $this->scope();
         $locs = $scope['ids'];
         $types = $db->table('cylinder_types')->where('is_active', 1)->orderBy('sort_order')->get()->getResultArray();
-        $units = $db->table('cylinder_units')->select('id,location_id,cylinder_type_id,unit_code,status,gas_weight_kg,created_at,updated_at')
-            ->whereIn('location_id', $locs)->whereIn('status', ['filled', 'empty'])->get()->getResultArray();
+        // Each branch's stock at the end of its own System Date (AsOfStock), like the Dashboard.
+        $units = [];
+        foreach ($locs as $locId) {
+            $units = array_merge($units, $db->table(\App\Services\AsOfStock::unitsTable((int) $locId))->select('id,location_id,cylinder_type_id,unit_code,status,gas_weight_kg,created_at,updated_at')
+                ->where('location_id', (int) $locId)->whereIn('status', ['filled', 'empty'])->get()->getResultArray());
+        }
 
         $summary = [];
         $typeById = [];

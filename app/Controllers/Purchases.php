@@ -140,6 +140,8 @@ class Purchases extends Controller
             ->select('location_id, cylinder_type_id, COUNT(*) AS total')
             ->whereIn('location_id', array_map(static fn($b) => (int) $b['id'], $branches) ?: [0])
             ->where('status', 'empty')
+            // Empties free on the System Date (no movement on a later date): the ones a refill dated today can use.
+            ->where('1=1' . \App\Services\TimelineGuard::freeAtSql('cylinder_units', BranchContext::latest()), null, false)
             ->groupBy(['location_id', 'cylinder_type_id'])
             ->get()
             ->getResultArray();

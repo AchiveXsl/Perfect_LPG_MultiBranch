@@ -80,7 +80,10 @@ class Inventory extends Controller
         $search = trim((string)$this->request->getGet('q'));
         $status = trim((string)$this->request->getGet('status'));
 
-        $builder = $db->table('cylinder_units cu')
+        // Stock at the end of the System Date (AsOfStock), like the Dashboard and the Inventory summary.
+        $unitsTable = \App\Services\AsOfStock::unitsTable($locationId);
+        $dayEnd = $db->escape(\App\Services\TimelineGuard::dayEnd(\App\Services\BranchContext::today($locationId)));
+        $builder = $db->table($unitsTable.' cu')
             ->select("cu.id,cu.unit_code,cu.gas_weight_kg,cu.status,cu.created_at,ct.code cylinder_code,ct.name cylinder_name,ct.capacity_kg,
                       lm.last_activity_at,
                       lm.last_source_type,lm.last_source_id,lm.last_notes")
@@ -90,7 +93,7 @@ class Inventory extends Controller
                             SUBSTRING_INDEX(GROUP_CONCAT(source_id ORDER BY movement_at DESC,id DESC),',',1) last_source_id,
                             SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(notes,'') ORDER BY movement_at DESC,id DESC SEPARATOR '||'),'||',1) last_notes
                        FROM inventory_movements
-                      WHERE cylinder_unit_id IS NOT NULL
+                      WHERE cylinder_unit_id IS NOT NULL AND movement_at <= {$dayEnd}
                       GROUP BY cylinder_unit_id) lm",'lm.cylinder_unit_id=cu.id','left')
             ->where('cu.location_id',$locationId)
             ->where('cu.cylinder_type_id',$typeId)
@@ -114,7 +117,7 @@ class Inventory extends Controller
                     COALESCE(SUM(cu.status='empty' OR (cu.status='filled' AND cu.gas_weight_kg<=0)),0) empty_count,
                     COALESCE(SUM(CASE WHEN cu.status='filled' THEN cu.gas_weight_kg ELSE 0 END),0) gas_kg
                FROM cylinder_types ct
-               LEFT JOIN cylinder_units cu ON cu.cylinder_type_id=ct.id AND cu.location_id=? AND cu.status IN ('filled','empty')
+               LEFT JOIN {$unitsTable} cu ON cu.cylinder_type_id=ct.id AND cu.location_id=? AND cu.status IN ('filled','empty')
               WHERE ct.is_active=1
               GROUP BY ct.id,ct.code,ct.name,ct.capacity_kg,ct.sort_order
               ORDER BY ct.sort_order,ct.id",
@@ -313,7 +316,7 @@ class Inventory extends Controller
                     COALESCE(SUM(CASE WHEN cu.status='empty' THEN 1 ELSE 0 END),0) shop_empty,
                     COALESCE(SUM(CASE WHEN cu.status='custody' THEN 1 ELSE 0 END),0) issued_count
              FROM cylinder_types ct
-             LEFT JOIN cylinder_units cu ON cu.cylinder_type_id=ct.id AND cu.location_id=?
+             LEFT JOIN cylinder_units cu ON cu.cylinder_type_id=ct.id AND cu.location_id=?".\App\Services\TimelineGuard::freeAtSql('cu',\App\Services\BranchContext::latest($locationId))."
              WHERE ct.is_active=1
              GROUP BY ct.id,ct.code,ct.name,ct.capacity_kg,ct.is_active,ct.sort_order
              HAVING shop_count>0 OR issued_count>0
@@ -331,7 +334,7 @@ class Inventory extends Controller
             if((int)$t['shop_empty']>0) $rows[]=['type'=>'empty_cylinder','id'=>(int)$t['id'],'name'=>'Empty '.$t['name'],'stock'=>(int)$t['shop_empty'],'class'=>'empty','issued'=>(int)$t['issued_count']];
         }
 
-        $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.status,cu.gas_weight_kg,cu.cylinder_type_id,ct.code cylinder_code,ct.name cylinder_name,ct.capacity_kg')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where('cu.location_id',$locationId)->whereIn('cu.status',['filled','empty'])->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
+        $units=$db->table('cylinder_units cu')->select('cu.id,cu.unit_code,cu.status,cu.gas_weight_kg,cu.cylinder_type_id,ct.code cylinder_code,ct.name cylinder_name,ct.capacity_kg')->join('cylinder_types ct','ct.id=cu.cylinder_type_id')->where('cu.location_id',$locationId)->whereIn('cu.status',['filled','empty'])->where('1=1'.\App\Services\TimelineGuard::freeAtSql('cu',\App\Services\BranchContext::latest($locationId)),null,false)->orderBy('ct.sort_order')->orderBy('cu.unit_code')->get()->getResultArray();
 
         $from=$this->validDate($this->request->getGet('from_date'),date('Y-m-d',strtotime(\App\Services\BranchContext::today().' -30 days')));
         $to=$this->validDate($this->request->getGet('to_date'),\App\Services\BranchContext::today());

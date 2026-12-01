@@ -16,6 +16,9 @@ Spec: `tests/e2e/systemdate.spec.mjs`. Run headed: `npx playwright test tests/e2
 | SD-09 | Each branch keeps its own System Date | PASS (full run with 2 branches; skips on a 1-branch DB) |
 | SD-10 | System Date changes are in the audit log | PASS |
 | SD-11 | Default (one session per day off): a session stays open across dates and takes back-dated cash | PASS |
+| SD-12 | Back date ignores the time: an entry at 18:00 (later than the real clock is fine), then a 17:00 sale on the same back date uses that cylinder; POS shows all KG left; voids restore it | NOT RUN |
+| SD-13 | Today keeps the time check: a sale at 00:01 today cannot use a cylinder a sale at the current time today moved | NOT RUN |
+| TB-01 (transfer-backdate.spec) | Changed 2026-12-01: sending back at 23:00 before the 23:30 receipt on the same date is accepted and recorded at the receipt time, then cancelled | NOT RUN |
 
 ## Progress
 | Date | Run | Result | Notes |

@@ -17,6 +17,12 @@ use Config\Database;
  *     TimelineGuard::check($mark);   // before transCommit
  * check() looks only at movements inserted after mark() and throws SystemDateConflict with the
  * later transactions and what the user can do.
+ *
+ * Back-dated transactions ignore the clock time (owner decision 2026-12-01): when a posting is dated
+ * before the real today, a cylinder is free when it has no movement on a LATER date; movements later the
+ * same day do not block it. So a back-dated System Date offers the same stock the Dashboard shows (state at
+ * the end of that day, AsOfStock), and a back-dated entry at 10:00 may use a cylinder bought at 15:00 that
+ * day. A transaction dated today keeps the exact time check (cutoff()).
  */
 class TimelineGuard
 {
@@ -26,14 +32,36 @@ class TimelineGuard
         return (int) ($row['m'] ?? 0);
     }
 
+    /** The last second of the date of $at ('Y-m-d 23:59:59'). */
+    public static function dayEnd(string $at): string
+    {
+        return substr(trim($at), 0, 10) . ' 23:59:59';
+    }
+
+    /** True when $at is on a date before the real today: a back-dated transaction. */
+    public static function isBackDated(string $at): bool
+    {
+        return substr(trim($at), 0, 10) < date('Y-m-d');
+    }
+
     /**
-     * SQL condition: the cylinder of alias $unitAlias has no movement after $at, so a posting dated $at may use it.
-     * Pick lists and automatic allocation use it, so a back-dated screen only offers cylinders free on that date.
+     * The time later movements are compared with. A back-dated transaction ignores its clock time and uses
+     * the end of its date; a transaction dated today (or later) keeps its exact time.
+     */
+    public static function cutoff(string $at): string
+    {
+        return self::isBackDated($at) ? self::dayEnd($at) : trim($at);
+    }
+
+    /**
+     * SQL condition: the cylinder of alias $unitAlias has no movement after cutoff($at), so a posting dated $at
+     * may use it. Pick lists and automatic allocation use it, so a back-dated screen offers the cylinders free
+     * on that date (time ignored), and a screen on today the cylinders free now.
      */
     public static function freeAtSql(string $unitAlias, string $at): string
     {
         $db = Database::connect();
-        return ' AND NOT EXISTS (SELECT 1 FROM inventory_movements tg_m WHERE tg_m.cylinder_unit_id = ' . $unitAlias . '.id AND tg_m.movement_at > ' . $db->escape($at) . ')';
+        return ' AND NOT EXISTS (SELECT 1 FROM inventory_movements tg_m WHERE tg_m.cylinder_unit_id = ' . $unitAlias . '.id AND tg_m.movement_at > ' . $db->escape(self::cutoff($at)) . ')';
     }
 
     /** @param string $doing what is being posted, e.g. "this sale" */
@@ -54,7 +82,8 @@ class TimelineGuard
                  FROM inventory_movements m LEFT JOIN cylinder_units u ON u.id = m.cylinder_unit_id
                  WHERE m.cylinder_unit_id = ? AND m.id <= ? AND m.movement_at > ?
                  ORDER BY m.movement_at DESC LIMIT 1',
-                [(int) $n['cylinder_unit_id'], $mark, $n['at']]
+                // Back-dated: only a movement on a later date conflicts. Today: any later movement does.
+                [(int) $n['cylinder_unit_id'], $mark, self::cutoff((string) $n['at'])]
             )->getResultArray();
             foreach ($rows as $r) {
                 $r['posting_at'] = $n['at'];
