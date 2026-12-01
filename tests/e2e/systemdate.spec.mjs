@@ -98,9 +98,28 @@ async function setCashPerDay(page, on) {
   await expect(page.locator('.alert-success')).toContainText('saved');
 }
 
+/**
+ * Shop Settings -> POS -> "Allow user to select the source filled cylinder on POS". The cases post gas sales with
+ * automatic allocation (no source cylinder), so it must be off while they run. Returns the previous value.
+ */
+async function setSourceSelection(page, on) {
+  await page.goto('shop-settings', { waitUntil: 'load' });
+  await page.click('button[data-bs-target="#pos"]');
+  const box = page.locator('#allowPosSourceCylinderSelection');
+  const was = await box.isChecked();
+  if (was !== on && !(on && await box.isDisabled())) {
+    await box.setChecked(on);
+    await Promise.all([page.waitForLoadState('load'), page.getByRole('button', { name: 'Save Shop Settings' }).click()]);
+    await expect(page.locator('.alert-success')).toContainText('saved');
+  }
+  return was;
+}
+let sourceSelectionWas = false;
+
 test.afterAll(async ({ browser }) => {
   const page = await browser.newPage();
   try { await login(page); await setSystemDate(page, null); } catch { /* best effort */ }
+  try { if (sourceSelectionWas) await setSourceSelection(page, true); } catch { /* best effort */ }
   await page.close();
 });
 
@@ -114,6 +133,8 @@ test('SD-00 setup: filled stock that existed before the back date', async ({ pag
   // Opening stock dated ten days ago, so cylinders are free on the back date (SD-06, SD-07, SD-08).
   await login(page);
   await setSystemDate(page, null);
+  // The cases sell gas with automatic allocation: source cylinder selection off (restored in afterAll).
+  sourceSelectionWas = await setSourceSelection(page, false);
   const d = new Date(today.getTime() - 10 * 86400000);
   await page.goto('inventory/opening', { waitUntil: 'load' });
   await page.locator('button[onclick="prepareAdd()"]').click();
@@ -123,7 +144,9 @@ test('SD-00 setup: filled stock that existed before the back date', async ({ pag
   await page.fill('#actualGasWeight', '11.8');
   if (await page.locator('#cylinderCost').count()) await page.fill('#cylinderCost', '4000');
   await Promise.all([page.waitForLoadState('load'), page.getByRole('button', { name: 'Save Opening Inventory' }).click()]);
-  await expect(page.locator('.alert-danger')).toHaveCount(0);
+  // A re-run on the same day finds the entry of the first run: that stock is already there.
+  const err = (await page.locator('.alert-danger').allInnerTexts()).join(' ');
+  expect(err === '' || err.includes('already exists'), err).toBe(true);
 });
 
 test('SD-01 top bar shows the System Date after the branch switch, today by default', async ({ page }) => {
@@ -390,5 +413,8 @@ test('SD-10 every System Date change is in the audit log', async ({ page }) => {
   await setSystemDate(page, back);
   await setSystemDate(page, null);
   await page.goto('audit', { waitUntil: 'load' });
+  // The log is a paged table, oldest first: search it, so a long log on a used database still finds the entry.
+  const search = page.locator('.dataTables_filter input, .dt-search input').first();
+  if (await search.count()) await search.fill('SYSTEM_DATE_CHANGE');
   await expect(page.locator('body')).toContainText('SYSTEM_DATE_CHANGE');
 });
