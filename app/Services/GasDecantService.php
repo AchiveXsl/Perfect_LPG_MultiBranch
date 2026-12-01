@@ -83,7 +83,7 @@ class GasDecantService
     public function candidates(int $locationId): array
     {
         $types = [];
-        foreach ($this->freeUnits($locationId, BranchContext::now($locationId)) as $u) {
+        foreach ($this->freeUnits($locationId, BranchContext::latest($locationId)) as $u) {
             $t = (int) $u['cylinder_type_id'];
             $types[$t] ??= ['id' => $t, 'code' => $u['type_code'], 'name' => $u['type_name'], 'capacity' => (float) $u['capacity_kg'], 'sources' => [], 'targets' => [], 'gas' => 0.0, 'empty' => 0, 'part' => 0];
             if ($u['status'] === 'filled' && $u['gas'] > self::EPS) {
@@ -202,7 +202,9 @@ class GasDecantService
         $notes = trim($notes);
         if (mb_strlen($notes) > 500) throw new RuntimeException('Notes are too long.');
         if (mb_strlen($in['loss_reason']) > 255) throw new RuntimeException('The loss reason is too long.');
-        $at = BranchContext::now($locationId);
+        // On a back-dated System Date the decanting is dated at the end of that day (BranchContext::latest), so it
+        // comes after everything already posted that day and the cylinders listed on the screen are the ones it can use.
+        $at = BranchContext::latest($locationId);
         $plan = $this->plan($locationId, $in, $at);
         if (!$plan['ok']) throw new RuntimeException($plan['errors'] ? implode(' ', $plan['errors']) : 'Nothing to decant.');
         $sources = array_values(array_filter($plan['sources'], static fn($s) => $s['kg'] > self::EPS));
