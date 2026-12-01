@@ -386,7 +386,8 @@ class Dashboard extends Controller
 
         // 9) Filled cylinders: Company -> Plant -> Cylinder type -> physical cylinders.
         // Origin = purchase that filled the cylinder (filled_purchase_id), else the purchase that created it.
-        $filledOriginRows=$db->table('cylinder_units cu')
+        // Same as-of stock as the Filled / Available Gas cards, so a back-dated System Date shows the same cylinders.
+        $filledOriginRows=$db->table(\App\Services\AsOfStock::unitsTable($locationId).' cu')
             ->select("cu.id,cu.unit_code,ct.code type_code,ct.name type_name,s.id supplier_id,s.name supplier_name,sp.id plant_id,sp.name plant_name")
             ->join('cylinder_types ct','ct.id=cu.cylinder_type_id')
             ->join('purchases p',"p.id=COALESCE(cu.filled_purchase_id,CASE WHEN cu.source_type='purchase' THEN cu.source_id END)",'left')
