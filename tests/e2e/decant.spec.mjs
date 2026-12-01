@@ -94,3 +94,69 @@ test('DC-03 a loss above 3% of the gas moved warns but can still be saved', asyn
   await expect(page.locator('.dc-warning').first()).toContainText('is 50.0% of the gas moved', { timeout: 15000 });
   await expect(page.locator('#decantSave')).toBeEnabled();
 });
+
+// Production 2026-12-01: on a back-dated System Date the screen used the date + the current clock time, so a
+// cylinder moved later that day (here back in stock at 23:50) was hidden ("no filled cylinder"). It must use the
+// end of the back date, and a decanting saved there is dated on that day.
+test('DC-04 back-dated System Date lists cylinders moved later that day and saves on that day', async ({ page }) => {
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await enterHo(page);
+  const back = new Date(); back.setDate(back.getDate() - 2);
+  const p = n => String(n).padStart(2, '0');
+  const isoBack = `${back.getFullYear()}-${p(back.getMonth() + 1)}-${p(back.getDate())}`;
+  const dayLabel = `${p(back.getDate())} ${back.toLocaleString('en-GB', { month: 'short' })} ${back.getFullYear()}`;
+  const setDate = async value => {
+    await page.locator('#systemDateButton').click();
+    if (value === null) { await page.locator('#systemDateFollow').check(); }
+    else { await page.locator('#systemDateInput').fill(value); await page.locator('#systemDateFollow').uncheck(); }
+    await Promise.all([page.waitForLoadState('load'), page.locator('#systemDateSave').click()]);
+  };
+  await setDate(isoBack);
+
+  // Send one filled cylinder at 23:50 on the back date and cancel it (back in stock from 23:50).
+  let code = null;
+  for (let i = 0; i < 15 && !code; i++) {
+    await page.goto('stock-transfers/new', { waitUntil: 'load' });
+    const to = page.locator('select[name="to_location_id"]');
+    await to.selectOption({ label: (await to.locator('option:not([value=""])').first().innerText()).trim() });
+    const box = page.locator('input.pick-unit').nth(i);
+    if (await box.count() === 0) break;
+    await box.evaluate(el => { el.closest('tr.collapse')?.classList.add('show'); });
+    await box.check();
+    const c = (await box.locator('xpath=..').innerText()).split('·')[0].trim();
+    await page.fill('#transferDate', `${isoBack}T23:50`);
+    await page.locator('#transferForm button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    if ((await alertText(page)).includes('dispatched')) code = c;
+  }
+  expect(code, 'a filled cylinder free at 23:50 on the back date').not.toBeNull();
+  await page.locator('#cancelTransferBtn').click();
+  await page.fill('#cancelReason', 'DC-04 setup');
+  await page.locator('#cancelTransferConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain(`from ${dayLabel} 23:50`);
+
+  // The decanting screen offers that cylinder.
+  await page.goto('inventory/decant', { waitUntil: 'load' });
+  await expect(page.locator('.alert-info', { hasText: 'There is no filled cylinder' })).toHaveCount(0);
+  expect(await page.content(), `${code} offered as a source`).toContain(`"code":"${code}"`);
+
+  // A decanting saved on the back date is dated on that day, then voided.
+  await fill(page, { kgEach: '1' });
+  await expect(page.locator('#decantSave')).toBeEnabled({ timeout: 15000 });
+  await page.locator('#decantSave').click();
+  await page.waitForLoadState('load');
+  const msg = await alertText(page);
+  expect(msg).toMatch(/Decanting DC\S+ saved/);
+  const no = msg.match(/Decanting (DC\S+) saved/)[1];
+  const row = page.locator(`#dcRecent tr[data-no="${no}"]`);
+  await expect(row.locator('td').nth(1)).toContainText(`${dayLabel} 23:59`);
+  await row.locator('.dc-void-btn').click();
+  await page.fill('#dcVoidReason', 'DC-04 cleanup');
+  await page.locator('#dcVoidConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain(`Decanting ${no} voided.`);
+
+  await setDate(null);
+});
