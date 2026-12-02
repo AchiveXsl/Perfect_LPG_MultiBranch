@@ -16,8 +16,8 @@ const png = (n) => here + 'screens/' + n + '.png';
 const pngSize = (n) => { const b = readFileSync(png(n)); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
 
 // Number the sections.
-let sec = 0;
-const items = blocks.map((b) => (b.h1 ? { ...b, num: ++sec } : b));
+let sec = 0, sub = 0;
+const items = blocks.map((b) => (b.h1 ? (sub = 0, { ...b, num: ++sec }) : b.h2 ? { ...b, h2: `${sec}.${++sub}  ${b.h2}` } : b));
 const toc = items.filter((b) => b.h1).map((b) => `${b.num}. ${b.h1}`);
 
 // ---------------------------------------------------------------- HTML / PDF
@@ -41,8 +41,7 @@ function htmlBlock(b) {
   if (b.steps) return `<div class="steps">${b.steps.map((s, i) => `<div class="step"><div class="n">${i + 1}</div><div><div class="st">${esc(s.t)} <span>${esc(s.w)}</span></div><div>${esc(s.d)}</div></div></div>`).join('')}</div>`;
   if (b.callout) return `<div class="callout"><b>${esc(b.callout.t)}</b><p>${esc(b.callout.d)}</p></div>`;
   if (b.contact) {
-    const c = meta.contact;
-    return `<div class="contact"><div class="ct">Contact us</div><div class="cg"><div><span>Company</span>${esc(meta.preparedBy)}</div><div><span>Phone / WhatsApp</span>${esc(c.phone)}</div><div><span>Email</span>${esc(c.email)}</div><div><span>Website</span>${esc(c.web)}</div><div class="wide"><span>Address</span>${esc(c.address)}</div></div></div>`;
+    return `<div class="contact"><div class="ct">Contact us</div><div class="cg">${meta.contact.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join('')}</div></div>`;
   }
   return '';
 }
@@ -66,7 +65,7 @@ body{margin:0;font-family:"Segoe UI",Calibri,Arial,sans-serif;color:#${C.ink};fo
 .cover .foot div span{display:block;color:#${C.gold};font-size:8pt;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:2px}
 .toc h1{font-size:22pt;color:#${C.green};margin:0 0 6mm;border-bottom:3px solid #${C.gold};padding-bottom:3mm}
 .toc ol{list-style:none;padding:0;margin:0;counter-reset:none}
-.toc li{display:flex;align-items:center;gap:5mm;padding:3.2mm 0;border-bottom:1px solid #${C.line};font-size:12pt}
+.toc li{display:flex;align-items:center;gap:5mm;padding:2.1mm 0;border-bottom:1px solid #${C.line};font-size:11.5pt}
 .toc li b{display:inline-flex;width:9mm;height:9mm;border-radius:50%;background:#${C.green};color:#fff;align-items:center;justify-content:center;font-size:10pt}
 .toc{page-break-after:always}
 section.h1{page-break-before:always;margin-bottom:4mm}
@@ -92,7 +91,7 @@ td.first{font-weight:600;color:#${C.green}}
 .cards.nums .card b{font-size:20pt;line-height:1.2}
 figure{margin:4mm auto 5mm;page-break-inside:avoid;text-align:center}
 .frame{display:inline-block;max-width:100%;border:1px solid #${C.line};border-radius:2.5mm;overflow:hidden;box-shadow:0 1.5mm 4mm rgba(11,61,46,.12)}
-figure img{display:block;max-width:100%;max-height:112mm;width:auto;height:auto}
+figure img{display:block;max-width:100%;max-height:96mm;width:auto;height:auto}
 figcaption{text-align:center;color:#${C.mut};font-size:8.8pt;margin-top:2mm;font-style:italic}
 .steps{margin:4mm 0}
 .step{display:flex;gap:4mm;padding:3mm 0;border-bottom:1px dashed #${C.line};page-break-inside:avoid}
@@ -115,7 +114,7 @@ const cover = `<div class="cover"><div class="ring"></div><div class="ring2"></d
 <div class="title">${esc(meta.title)}</div>
 <div class="bar"></div>
 <div class="sub">${esc(meta.subtitle)}</div></div>
-<div class="foot"><div><span>Prepared for</span>${esc(meta.preparedFor)}</div><div><span>Prepared by</span>${esc(meta.preparedBy)}</div><div><span>Date</span>${esc(meta.date)}</div></div></div>`;
+<div class="foot">${meta.coverFacts.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join('')}</div></div>`;
 const tocHtml = `<div class="toc"><h1>Contents</h1><ol>${toc.map((t, i) => `<li><b>${i + 1}</b>${esc(t.replace(/^\d+\. /, ''))}</li>`).join('')}</ol></div>`;
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(meta.product)} — ${esc(meta.docType)}</title><style>${css}</style></head><body>${cover}${tocHtml}${items.map(htmlBlock).join('\n')}</body></html>`;
 writeFileSync(here + 'proposal.html', html);
@@ -204,8 +203,7 @@ function docxBlock(b) {
     new D.Paragraph({ spacing: { after: 0 }, children: [new D.TextRun({ text: b.callout.d, color: 'FFFFFF' })] }),
   ], { shading: { type: D.ShadingType.CLEAR, color: 'auto', fill: C.green }, margins: { top: 240, bottom: 240, left: 300, right: 300 } })] })] }), new D.Paragraph({ spacing: { after: 160 } })];
   if (b.contact) {
-    const c = meta.contact;
-    const rows = [['Company', meta.preparedBy], ['Phone / WhatsApp', c.phone], ['Email', c.email], ['Website', c.web], ['Address', c.address]];
+    const rows = meta.contact;
     return [
       new D.Paragraph({ heading: D.HeadingLevel.HEADING_2, spacing: { before: 200, after: 100 }, children: [new D.TextRun('Contact us')] }),
       new D.Table({ width: pct(100), borders: { top: thin, bottom: thin, left: noBorder, right: noBorder, insideHorizontal: thin, insideVertical: noBorder },
@@ -221,12 +219,12 @@ function docxBlock(b) {
 const coverCell = (children) => cell(children, { shading: { type: D.ShadingType.CLEAR, color: 'auto', fill: C.green }, margins: { top: 500, bottom: 500, left: 600, right: 600 } });
 const T = (text, o = {}) => new D.TextRun({ text, color: 'FFFFFF', ...o });
 const coverTable = new D.Table({ width: pct(100), borders: noBorders, rows: [
-  new D.TableRow({ height: { value: 15300, rule: D.HeightRule.EXACT }, children: [coverCell([
+  new D.TableRow({ height: { value: 14500, rule: D.HeightRule.EXACT }, children: [coverCell([
     new D.Paragraph({ spacing: { before: 1400, after: 600 }, children: [T(meta.docType.toUpperCase(), { color: C.gold, bold: true, size: 20, characterSpacing: 60 })] }),
     new D.Paragraph({ spacing: { after: 200 }, children: [T('Perfect ', { bold: true, size: 96 }), T('LPG', { bold: true, size: 96, color: C.gold })] }),
     new D.Paragraph({ spacing: { after: 400 }, border: { bottom: { style: D.BorderStyle.SINGLE, size: 18, color: C.gold, space: 12 } }, children: [T(meta.title, { size: 38, bold: true })] }),
     new D.Paragraph({ spacing: { after: 5200, line: 320 }, children: [T(meta.subtitle, { size: 24 })] }),
-    ...[['PREPARED FOR', meta.preparedFor], ['PREPARED BY', meta.preparedBy], ['DATE', meta.date]].flatMap(([k, v]) => [
+    ...meta.coverFacts.map(([k, v]) => [k.toUpperCase(), v]).flatMap(([k, v]) => [
       new D.Paragraph({ spacing: { after: 0 }, children: [T(k, { color: C.gold, size: 16, bold: true, characterSpacing: 30 })] }),
       new D.Paragraph({ spacing: { after: 160 }, children: [T(v, { size: 22 })] }),
     ]),
