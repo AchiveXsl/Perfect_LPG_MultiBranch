@@ -109,9 +109,21 @@ class CashService {
  }
  public function history(int $locationId, ?string $from=null, ?string $to=null, ?int $registerId=null): array {
   $from=$from?:date('Y-m-d',strtotime(BranchContext::today().' -30 days')); $to=$to?:BranchContext::today();
-  $q=$this->db->table('cash_transactions ct')->select('ct.*,cs.opened_by,cs.opened_at,cs.closed_at,cs.counted_cash,cr.code register_code,cr.name register_name')->join('cash_sessions cs','cs.id=ct.cash_session_id')->join('cash_registers cr','cr.id=cs.register_id')->where('cr.location_id',$locationId)->where('ct.transaction_at >=',$from.' 00:00:00')->where('ct.transaction_at <=',$to.' 23:59:59');
+  $q=$this->db->table('cash_transactions ct')->select('ct.*,cs.opened_by,cs.opened_at,cs.closed_at,cs.counted_cash,cr.code register_code,cr.name register_name,'.self::IN_BALANCE_SQL.' in_balance',false)->join('cash_sessions cs','cs.id=ct.cash_session_id')->join('cash_registers cr','cr.id=cs.register_id')->where('cr.location_id',$locationId)->where('ct.transaction_at >=',$from.' 00:00:00')->where('ct.transaction_at <=',$to.' 23:59:59');
   if($registerId) $q->where('cr.id',$registerId);
   return $q->orderBy('ct.transaction_at','DESC')->orderBy('ct.id','DESC')->get()->getResultArray();
+ }
+ /**
+  * 1 when a cash row moves the running counter balance (Counter Cash History Dr/Cr export).
+  * Closing a session posts nothing out, so the next session's Opening Float is cash carried
+  * over: only the first session of each counter adds its float; later floats are listed only.
+  */
+ private const IN_BALANCE_SQL="(CASE WHEN ct.transaction_type='opening_float' AND cs.id<>(SELECT MIN(cs0.id) FROM cash_sessions cs0 WHERE cs0.register_id=cs.register_id) THEN 0 ELSE 1 END)";
+ /** Net counter cash (IN - OUT) before $from 00:00, on the same basis as the history ledger. */
+ public function balanceBefore(int $locationId, string $from, ?int $registerId=null): float {
+  $q=$this->db->table('cash_transactions ct')->select("COALESCE(SUM(CASE WHEN ct.direction='in' THEN ct.amount ELSE -ct.amount END),0) bal",false)->join('cash_sessions cs','cs.id=ct.cash_session_id')->join('cash_registers cr','cr.id=cs.register_id')->where('cr.location_id',$locationId)->where('ct.transaction_at <',$from.' 00:00:00')->where(self::IN_BALANCE_SQL.'=1',null,false);
+  if($registerId) $q->where('cr.id',$registerId);
+  return round((float)($q->get()->getRowArray()['bal']??0),2);
  }
  public function closeSession(int $sessionId,int $userId,float $countedCash,string $notes=''): array {
   if($countedCash<0) throw new RuntimeException('Counted cash cannot be negative.');
