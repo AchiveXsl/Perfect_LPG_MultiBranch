@@ -264,6 +264,10 @@ Screen: Cash & Expenses → Loans (`/loans`), permission `LOAN_MANAGE` (Admin by
 - A loan is a liability: never sales, profit or expense. Cash entries post counter cash `loan_received` (IN) / `loan_repayment` (OUT) and need an open cash session; cheque / online do not touch the counter.
 - Entries are voided with a reason, never deleted; the void reverses the cash in the session it was posted in. A received loan cannot be voided while part of it is repaid (void the repayment first). Lender opening balance is fixed once entries exist.
 
+## Counter Cash History export (owner decision 2026-12-04)
+- Counter Cash History has Export Excel (.csv) and Export PDF in a Dr/Cr ledger: Sr., Date, Details, Dr. (IN), Cr. (OUT), Balance (DR / CR). The first row is the Opening Balance = net cash before the From date (`CashService::balanceBefore`), the last row is the Total. All rows are exported, not only the visible page.
+- Closing a session posts no cash OUT, so a later session's Opening Float is cash carried over: it is listed with blank Dr/Cr and not added. Only the first session of each counter adds its float (`CashService::IN_BALANCE_SQL`).
+
 ## Back-dated customer receipts (owner decision 2026-11-26)
 - Customer Receipts has a Receive Date (default today, never in the future), stored in `customer_receipts.receipt_at` and printed on the receipt.
 - A date before today needs a reason (`backdate_reason`, migration 052). No special permission is required.
