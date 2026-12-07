@@ -241,16 +241,17 @@
         <?php elseif (!empty($branchRefresh['blockers'])): ?>
         <div class="alert alert-warning"><?= esc(implode(' ', $branchRefresh['blockers'])) ?></div>
         <?php endif; ?>
-        <div class="card shadow-sm border-danger">
-            <div class="card-header bg-white text-danger fw-semibold">Refresh Transactional Data</div>
+        <?php if (!empty($isHeadOffice)): /* empties every branch: Head Office only (owner decision 2026-12-07) */ ?>
+        <div class="card shadow-sm border-danger" id="allBranchesRefreshCard">
+            <div class="card-header bg-white text-danger fw-semibold">Refresh Transactional Data — ALL BRANCHES</div>
             <div class="card-body">
                 <div class="alert alert-danger">
-                    <strong>Destructive operation:</strong> This permanently removes transactional records such as sales, purchases, receipts, supplier payments, inventory movements, physical cylinder records, cash sessions/transactions, expenses, custody/deposit records and audit logs. It also deletes party records (customers and suppliers), cylinder types, LPG rates and rate-change history.
+                    <strong>Destructive operation for every branch:</strong> This permanently removes transactional records such as sales, purchases, receipts, supplier payments, inventory movements, physical cylinder records, cash sessions/transactions, expenses, custody/deposit records and audit logs. It also deletes party records (customers and suppliers), cylinder types, LPG rates and rate-change history.
                     A safety database backup is created first. This does not replace a separately stored backup.
                 </div>
                 <p>Users, roles, permissions, locations and application configuration—including shop settings, cash registers and inventory policies—remain. Customers, suppliers, cylinder types and rates are cleared and must be configured again after refresh.</p>
                 <form method="post" action="<?= site_url('database-backup/transactional-refresh') ?>"
-                      onsubmit="return confirm('FINAL WARNING: This will remove transactional data from the current database. A safety backup will be created first. Continue?');">
+                      onsubmit="return confirm('FINAL WARNING: This will remove the data of ALL BRANCHES. A safety backup will be created first. Continue?');">
                     <?= csrf_field() ?>
                     <div class="mb-3">
                         <label for="refreshConfirmation" class="form-label">Type <code>RESET TRANSACTIONAL DATA</code> to confirm</label>
@@ -259,11 +260,12 @@
                                title="Enter exactly: RESET TRANSACTIONAL DATA">
                     </div>
                     <button type="submit" class="btn btn-danger">
-                        <i class="bi bi-exclamation-triangle me-1"></i>Back Up and Refresh Transactional Data
+                        <i class="bi bi-exclamation-triangle me-1"></i>Back Up and Refresh ALL Branches
                     </button>
                 </form>
             </div>
         </div>
+        <?php endif; ?>
     </div>
     <?php endif; ?>
 

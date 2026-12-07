@@ -96,6 +96,9 @@ test('BR-01 Central mode: the branch refresh is not offered', async ({ page }) =
   }
   await setPurchaseMode(page, 'split');
   expect(await purchaseMode(page)).toBe('split');
+  // The Head Office still has the refresh of all branches.
+  await openRefreshTab(page);
+  await expect(page.locator('#allBranchesRefreshCard')).toContainText('ALL BRANCHES');
 });
 
 test('BR-02 setup: branch BRT receives 3 cylinders from the Head Office, sends 1 back (received) and 1 more (left in transit), has counter cash', async ({ page }) => {
@@ -236,6 +239,8 @@ test('BR-03 refresh BRT: wrong code refused, then its data is cleared and the re
 
   await openRefreshTab(page);
   await expect(page.locator('#branchRefreshCard')).toContainText(BR.name);
+  // A child branch never sees the refresh of all branches.
+  await expect(page.locator('#allBranchesRefreshCard')).toHaveCount(0);
   // The transfer BRT sent that is still in transit does not block the refresh.
   await expect(page.locator('#branchRefreshBlocked')).toHaveCount(0);
   await expect(page.locator('#branchRefreshCounts')).toContainText('1 received transfer(s) with 1 cylinder(s) go back to In Transit');

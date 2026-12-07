@@ -45,6 +45,7 @@ class DatabaseBackup extends Controller
             'emailSettings' => $settings,
             'isAdmin' => strtoupper((string) session()->get('role')) === 'ADMIN',
             'branchRefresh' => $this->branchRefreshInfo(),
+            'isHeadOffice' => \App\Services\BranchContext::isHeadOffice(),
         ]);
     }
 
@@ -330,6 +331,10 @@ class DatabaseBackup extends Controller
     {
         if (strtoupper((string) session()->get('role')) !== 'ADMIN') {
             return $this->response->setStatusCode(403)->setBody('Forbidden');
+        }
+        // Empties every branch: only from the Head Office (owner decision 2026-12-07), never from a child branch.
+        if (!\App\Services\BranchContext::isHeadOffice()) {
+            return redirect()->to('/database-backup')->with('error', 'Refresh of all branches is only possible from the Head Office. To clear this branch only, use Refresh This Branch.');
         }
         if ($this->request->getPost('confirmation') !== 'RESET TRANSACTIONAL DATA') {
             return redirect()->to('/database-backup')->with('error', 'Refresh cancelled. Enter the exact confirmation phrase to continue.');
