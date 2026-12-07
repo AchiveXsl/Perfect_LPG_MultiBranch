@@ -123,6 +123,7 @@ class StockTransfers extends Controller
             );
             $msg = 'Transfer ' . $x['transfer_no'] . ' received: ' . $x['received'] . ' cylinder(s) added to stock.';
             if ($x['missing'] > 0) $msg .= ' ' . $x['missing'] . ' cylinder(s) marked missing went back to the sending branch.';
+            if (($x['written_off'] ?? 0) > 0) $msg .= ' ' . $x['written_off'] . ' cylinder(s) not found were written off at this branch.';
             $loss = $x['gas_sent_kg'] - $x['gas_received_kg'];
             if ($loss > 0.0005) $msg .= ' Gas short on arrival: ' . number_format($loss, 3) . ' KG.';
             return redirect()->to('/stock-transfers/' . $id)->with('success', $msg);

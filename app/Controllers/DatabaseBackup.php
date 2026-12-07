@@ -44,7 +44,64 @@ class DatabaseBackup extends Controller
             'emailRecipients' => (string) session()->get('database_backup_email'),
             'emailSettings' => $settings,
             'isAdmin' => strtoupper((string) session()->get('role')) === 'ADMIN',
+            'branchRefresh' => $this->branchRefreshInfo(),
         ]);
+    }
+
+    /** Current branch, its blockers and counts for the Refresh This Branch card (admins only). */
+    private function branchRefreshInfo(): ?array
+    {
+        if (strtoupper((string) session()->get('role')) !== 'ADMIN') return null;
+        try {
+            $branch = \App\Services\BranchContext::current();
+            if (!$branch) return null;
+            $svc = new \App\Services\BranchDataRefreshService();
+            $id = (int) $branch['id'];
+            return ['branch' => $branch, 'blockers' => $svc->blockers($id), 'counts' => $svc->preview($id)];
+        } catch (\Throwable $e) {
+            return ['branch' => null, 'blockers' => ['Branch refresh is not available: ' . $e->getMessage()], 'counts' => []];
+        }
+    }
+
+    /**
+     * Admin-only refresh of the current branch (owner decision 2026-12-07): its test data is removed so it
+     * starts from zero. Split purchasing mode only. A safety backup must complete first.
+     */
+    public function refreshBranch()
+    {
+        if (strtoupper((string) session()->get('role')) !== 'ADMIN') {
+            return $this->response->setStatusCode(403)->setBody('Forbidden');
+        }
+        $branch = \App\Services\BranchContext::current();
+        if (!$branch) return redirect()->to('/database-backup')->with('error', 'Choose a branch first.');
+        $typed = trim((string) $this->request->getPost('confirmation'));
+        if ($typed === '' || strcasecmp($typed, (string) $branch['code']) !== 0) {
+            return redirect()->to('/database-backup')->with('error', 'Branch refresh cancelled. Type the branch code ' . $branch['code'] . ' to confirm.');
+        }
+        $svc = new \App\Services\BranchDataRefreshService();
+        if ($blockers = $svc->blockers((int) $branch['id'])) {
+            return redirect()->to('/database-backup')->with('error', 'Branch refresh cancelled. ' . implode(' ', $blockers));
+        }
+        try {
+            $backup = (new DatabaseBackupService())->createBackup(false);
+            $backupPath = (string) ($backup['path'] ?? '');
+            if ($backupPath === '' || !is_file($backupPath) || (filesize($backupPath) ?: 0) < 50) {
+                throw new \RuntimeException('a valid safety backup could not be verified');
+            }
+        } catch (\Throwable $e) {
+            return redirect()->to('/database-backup')->with('error', 'Branch refresh cancelled: ' . $e->getMessage() . '. Nothing was changed.');
+        }
+        try {
+            // One database transaction: on any error nothing is removed.
+            $done = $svc->refresh((int) $branch['id'], (int) session()->get('user_id'));
+            $reopened = (int) ($done['transfers reopened'] ?? 0);
+            $msg = 'Branch ' . $branch['name'] . ' was refreshed and starts from zero. Safety backup: ' . ($backup['name'] ?? 'created') . '.';
+            if ($reopened > 0) $msg .= ' ' . $reopened . ' received transfer(s) are in transit again: receive them in Stock Transfers, or the sending branch can cancel them.';
+            return redirect()->to('/database-backup')->with('success', $msg);
+        } catch (\Throwable $e) {
+            log_message('error', 'Branch refresh failed for location {loc}: {error}', ['loc' => (int) $branch['id'], 'error' => $e->getMessage()]);
+            return redirect()->to('/database-backup')->with('error', 'Branch refresh failed and nothing was changed: ' . $e->getMessage());
+        }
     }
 
     public function create()
