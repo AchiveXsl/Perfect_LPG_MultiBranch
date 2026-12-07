@@ -11,8 +11,11 @@ $itemStatus = static fn(string $s): string => [
     'received' => '<span class="badge text-bg-success">Received</span>',
     'missing' => '<span class="badge text-bg-danger">Missing — back at sender</span>',
     'returned' => '<span class="badge text-bg-secondary">Returned to sender</span>',
+    'written_off' => '<span class="badge text-bg-dark">Written off at receiver</span>',
 ][$s] ?? esc($s);
 $fmtAt = static fn(?string $at): string => $at ? date('d M Y H:i', strtotime($at)) : '—';
+$reopened = !empty($t['reopened_at']);
+$pendingCount = count(array_filter($t['items'], static fn($i) => $i['receive_status'] === 'pending'));
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
     <div>
@@ -22,6 +25,11 @@ $fmtAt = static fn(?string $at): string => $at ? date('d M Y H:i', strtotime($at
     <a class="btn btn-outline-secondary" href="<?= site_url('stock-transfers') ?>"><i class="bi bi-arrow-left me-1"></i>Transfers</a>
 </div>
 
+<?php if ($reopened): ?>
+<div class="alert alert-info" id="transferReopened"><i class="bi bi-arrow-counterclockwise me-1"></i><?= esc($t['reopen_note'] ?? 'Reopened by a branch data refresh.') ?>
+    The cylinders are in transit again: <?= esc($t['to_name']) ?> can receive them, or <?= esc($t['from_name']) ?> can cancel the transfer.
+    A cylinder not ticked on the new receipt is written off at <?= esc($t['to_name']) ?> (it does not go back to <?= esc($t['from_name']) ?>).</div>
+<?php endif; ?>
 <div class="row g-3 mb-3">
     <div class="col-md-4"><div class="card h-100"><div class="card-body"><div class="small text-muted">Dispatched</div><div class="fw-semibold"><?= esc($fmtAt($t['dispatched_at'])) ?></div><div class="small"><?= esc($t['dispatched_by_name'] ?? '') ?></div><?php if ($t['notes']): ?><div class="small text-muted mt-1"><?= esc($t['notes']) ?></div><?php endif; ?></div></div></div>
     <div class="col-md-4"><div class="card h-100"><div class="card-body"><div class="small text-muted">Received</div><div class="fw-semibold"><?= esc($fmtAt($t['received_at'])) ?></div><div class="small"><?= esc($t['received_by_name'] ?? '') ?></div><?php if ($t['receive_notes']): ?><div class="small text-muted mt-1"><?= esc($t['receive_notes']) ?></div><?php endif; ?></div></div></div>
@@ -33,21 +41,21 @@ $fmtAt = static fn(?string $at): string => $at ? date('d M Y H:i', strtotime($at
     <div class="card shadow-sm mb-3">
         <div class="card-header">
             <strong>Cylinders</strong>
-            <?php if ($canReceive): ?><div class="small text-muted">Untick any cylinder that did not arrive: it goes back to <?= esc($t['from_name']) ?>'s stock. For filled cylinders, enter the gas actually found if it is less than what was sent.</div><?php endif; ?>
+            <?php if ($canReceive): ?><div class="small text-muted">Untick any cylinder that did not arrive: <?= $reopened ? 'it is written off at ' . esc($t['to_name']) : 'it goes back to ' . esc($t['from_name']) . "'s stock" ?>. For filled cylinders, enter the gas actually found if it is less than what was sent.</div><?php endif; ?>
         </div>
         <div class="card-body table-responsive">
             <table class="table table-sm align-middle mb-0">
                 <thead><tr><?php if ($canReceive): ?><th style="width:40px">Arrived</th><?php endif; ?><th>Cylinder</th><th>Type</th><th>Sent as</th><th class="text-end">Gas sent (KG)</th><th class="text-end" style="width:170px">Gas received (KG)</th><th>Status</th></tr></thead>
                 <tbody>
-                <?php $sentKg = 0.0; $recvKg = 0.0; foreach ($t['items'] as $it): $sentKg += (float) $it['sent_gas_weight_kg']; $recvKg += (float) ($it['received_gas_weight_kg'] ?? 0); ?>
+                <?php $sentKg = 0.0; $recvKg = 0.0; foreach ($t['items'] as $it): $sentKg += (float) $it['sent_gas_weight_kg']; $recvKg += (float) ($it['received_gas_weight_kg'] ?? 0); $pending = $it['receive_status'] === 'pending'; ?>
                     <tr>
-                        <?php if ($canReceive): ?><td><input type="checkbox" class="form-check-input arrived" name="lines[<?= (int) $it['id'] ?>][received]" value="1" checked></td><?php endif; ?>
+                        <?php if ($canReceive): ?><td><?php if ($pending): ?><input type="checkbox" class="form-check-input arrived" name="lines[<?= (int) $it['id'] ?>][received]" value="1" checked><?php endif; ?></td><?php endif; ?>
                         <td><?= esc($it['unit_code']) ?></td>
                         <td><?= esc($it['type_code'] . ' ' . $it['type_name']) ?></td>
                         <td><?= $it['sent_status'] === 'filled' ? 'Filled' : 'Empty' ?></td>
                         <td class="text-end"><?= $it['sent_status'] === 'filled' ? number_format((float) $it['sent_gas_weight_kg'], 3) : '—' ?></td>
                         <td class="text-end">
-                            <?php if ($canReceive && $it['sent_status'] === 'filled'): ?>
+                            <?php if ($canReceive && $pending && $it['sent_status'] === 'filled'): ?>
                                 <input type="number" class="form-control form-control-sm text-end gas-in" name="lines[<?= (int) $it['id'] ?>][gas]" min="0" max="<?= esc((string) $it['sent_gas_weight_kg'], 'attr') ?>" step="0.001" value="<?= esc((string) (float) $it['sent_gas_weight_kg'], 'attr') ?>">
                             <?php elseif ($it['received_gas_weight_kg'] !== null && $it['sent_status'] === 'filled'): ?>
                                 <?= number_format((float) $it['received_gas_weight_kg'], 3) ?>
@@ -98,7 +106,7 @@ $maxCancel = max(\App\Services\BranchContext::latestLocal(), $minCancel);
             <?= csrf_field() ?>
             <div class="modal-header"><h5 class="modal-title" id="cancelTransferTitle">Cancel transfer <?= esc($t['transfer_no']) ?></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
             <div class="modal-body">
-                <p class="small">All <?= count($t['items']) ?> cylinder(s) go back to <?= esc($t['from_name']) ?>'s stock.</p>
+                <p class="small">All <?= $pendingCount ?> cylinder(s) still in transit go back to <?= esc($t['from_name']) ?>'s stock.</p>
                 <label class="form-label" for="cancelDate">Back in stock from</label>
                 <input type="datetime-local" name="cancel_date" id="cancelDate" class="form-control" min="<?= esc($minCancel) ?>" max="<?= esc($maxCancel) ?>" value="<?= esc($minCancel) ?>" required>
                 <div class="form-text mb-3">Default: the dispatch time (<?= esc(date('d M Y H:i', strtotime($t['dispatched_at']))) ?>), as if the transfer never happened. Change it only if the cylinders came back later.</div>
@@ -120,7 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('receiveForm').addEventListener('submit', e => {
         const missing = document.querySelectorAll('#receiveForm .arrived:not(:checked)').length;
-        const msg = missing ? missing + ' cylinder(s) are not ticked and will be returned to the sending branch as missing. Continue?' : 'Confirm that all cylinders arrived?';
+        const msg = missing ? missing + (<?= $reopened ? 'true' : 'false' ?> ? ' cylinder(s) are not ticked and will be written off at this branch. Continue?' : ' cylinder(s) are not ticked and will be returned to the sending branch as missing. Continue?') : 'Confirm that all cylinders arrived?';
         if (!confirm(msg)) e.preventDefault();
     });
 });

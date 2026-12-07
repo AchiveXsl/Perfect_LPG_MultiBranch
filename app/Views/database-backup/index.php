@@ -209,6 +209,38 @@
     </div>
     <?php if (!empty($isAdmin)): ?>
     <div class="tab-pane fade" id="refresh-pane" role="tabpanel" aria-labelledby="refresh-tab">
+        <?php if (!empty($branchRefresh) && !empty($branchRefresh['branch'])): $rb = $branchRefresh['branch']; $rc = $branchRefresh['counts']; ?>
+        <div class="card shadow-sm border-warning mb-3" id="branchRefreshCard">
+            <div class="card-header bg-white text-danger fw-semibold">Refresh This Branch — <?= esc($rb['name']) ?> (<?= esc($rb['code']) ?>)</div>
+            <div class="card-body">
+                <p class="mb-2">For a branch that entered test data and wants to start its business from zero. Only <strong><?= esc($rb['name']) ?></strong> is cleared; other branches do not change.</p>
+                <ul class="small mb-2">
+                    <li><strong>Removed:</strong> sales, receipts, purchases, supplier payments, opening stock, cylinders, stock history, decanting, counter cash, expenses, loans and lenders of this branch.</li>
+                    <li><strong>Transfers received from other branches</strong> go back to <em>In Transit</em>: receive them again in Stock Transfers (a cylinder not found is written off here), or the sending branch can cancel them. Cylinders this branch sent to other branches stay there.</li>
+                    <li><strong>Customers</strong> whose home branch is this one: deleted when no other branch used them, otherwise kept with the opening balance cleared.<?= (int) ($rb['is_head_office'] ?? 0) === 1 ? ' Supplier opening balances (kept by the Head Office) are cleared.' : '' ?></li>
+                    <li><strong>Kept:</strong> users, Shop Settings, cash counters, LPG rates and customer special rates. The System Date follows today again.</li>
+                </ul>
+                <?php if ($rc): ?>
+                <div class="small text-muted mb-3" id="branchRefreshCounts">Now in this branch: <?= (int) $rc['sales'] ?> sale(s), <?= (int) $rc['purchases'] ?> purchase(s), <?= (int) $rc['receipts'] ?> receipt(s), <?= (int) $rc['supplier_payments'] ?> supplier payment(s), <?= (int) $rc['expenses'] ?> expense(s), <?= (int) $rc['cash_entries'] ?> cash entr(ies), <?= (int) $rc['cylinders'] ?> cylinder(s); <?= (int) $rc['transfers_to_reopen'] ?> received transfer(s) with <?= (int) $rc['cylinders_to_reopen'] ?> cylinder(s) go back to In Transit; <?= (int) $rc['customers_home'] ?> customer(s) have this home branch.</div>
+                <?php endif; ?>
+                <?php if ($branchRefresh['blockers']): ?>
+                <div class="alert alert-warning mb-0" id="branchRefreshBlocked"><strong>Not possible now:</strong><ul class="mb-0"><?php foreach ($branchRefresh['blockers'] as $b): ?><li><?= esc($b) ?></li><?php endforeach; ?></ul></div>
+                <?php else: ?>
+                <form method="post" action="<?= site_url('database-backup/branch-refresh') ?>" id="branchRefreshForm"
+                      onsubmit="return confirm(<?= esc(json_encode('FINAL WARNING: all data of ' . $rb['name'] . ' will be removed. A safety backup is created first. Continue?'), 'attr') ?>);">
+                    <?= csrf_field() ?>
+                    <div class="mb-3">
+                        <label for="branchRefreshConfirmation" class="form-label">Type the branch code <code><?= esc($rb['code']) ?></code> to confirm</label>
+                        <input type="text" class="form-control" id="branchRefreshConfirmation" name="confirmation" autocomplete="off" required>
+                    </div>
+                    <button type="submit" class="btn btn-danger"><i class="bi bi-arrow-counterclockwise me-1"></i>Back Up and Refresh <?= esc($rb['name']) ?></button>
+                </form>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php elseif (!empty($branchRefresh['blockers'])): ?>
+        <div class="alert alert-warning"><?= esc(implode(' ', $branchRefresh['blockers'])) ?></div>
+        <?php endif; ?>
         <div class="card shadow-sm border-danger">
             <div class="card-header bg-white text-danger fw-semibold">Refresh Transactional Data</div>
             <div class="card-body">

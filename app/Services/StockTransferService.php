@@ -212,8 +212,10 @@ class StockTransferService
             if ($t['status'] !== 'in_transit') throw new RuntimeException('Transfer ' . $t['transfer_no'] . ' is already ' . str_replace('_', ' ', $t['status']) . '.');
             $items = $this->db->table('stock_transfer_items')->where('transfer_id', $transferId)->get()->getResultArray();
             $now = $this->resolveDate($date, $atLocationId, (string) $t['dispatched_at'], 'the transfer was dispatched then');
-            $summary = ['received' => 0, 'missing' => 0, 'gas_sent_kg' => 0.0, 'gas_received_kg' => 0.0];
+            $summary = ['received' => 0, 'missing' => 0, 'written_off' => 0, 'gas_sent_kg' => 0.0, 'gas_received_kg' => 0.0];
             foreach ($items as $it) {
+                // A transfer reopened by a branch refresh can mix lines already received (moved on later) with pending ones.
+                if ($it['receive_status'] !== 'pending') continue;
                 $itemId = (int) $it['id'];
                 $u = $this->db->query('SELECT * FROM cylinder_units WHERE id=? FOR UPDATE', [(int) $it['cylinder_unit_id']])->getRowArray();
                 if (!$u || $u['status'] !== 'in_transit') throw new RuntimeException('Cylinder ' . ($u['unit_code'] ?? $it['cylinder_unit_id']) . ' is no longer in transit.');
@@ -221,6 +223,12 @@ class StockTransferService
                 $sentGas = (float) $it['sent_gas_weight_kg'];
                 $summary['gas_sent_kg'] += $sentGas;
                 if (empty($line['received'])) {
+                    if (!empty($it['reopened'])) {
+                        // Reopened after the receiver's refresh: the receiver used it up while testing, the sender never got it back.
+                        $this->writeOffAtReceiver($t, $it, $u, $atLocationId, $userId, $now);
+                        $summary['written_off']++;
+                        continue;
+                    }
                     $this->returnToSender($t, $it, $u, $userId, $now, 'missing');
                     $summary['missing']++;
                     continue;
@@ -295,7 +303,7 @@ class StockTransferService
             if (!$t || (int) $t['from_location_id'] !== $atLocationId) throw new RuntimeException('Only the sending branch can cancel this transfer.');
             if ($t['status'] !== 'in_transit') throw new RuntimeException('Transfer ' . $t['transfer_no'] . ' is already ' . str_replace('_', ' ', $t['status']) . '.');
             $now = $this->resolveCancelDate($date, (string) $t['dispatched_at']);
-            foreach ($this->db->table('stock_transfer_items')->where('transfer_id', $transferId)->get()->getResultArray() as $it) {
+            foreach ($this->db->table('stock_transfer_items')->where('transfer_id', $transferId)->where('receive_status', 'pending')->get()->getResultArray() as $it) {
                 $u = $this->db->query('SELECT * FROM cylinder_units WHERE id=? FOR UPDATE', [(int) $it['cylinder_unit_id']])->getRowArray();
                 if (!$u || $u['status'] !== 'in_transit') throw new RuntimeException('Cylinder ' . ($u['unit_code'] ?? $it['cylinder_unit_id']) . ' is no longer in transit.');
                 $this->returnToSender($t, $it, $u, $userId, $now, 'returned');
@@ -330,6 +338,24 @@ class StockTransferService
         if ($gas > 0) $this->cost->transferIn($fromId, 'gas', null, 'transfer_back', (int) $t['id'], (int) $it['id'], $gas, (float) $it['gas_unit_cost'], $now);
         $this->cost->transferIn($fromId, 'cylinder', (int) $it['cylinder_type_id'], 'transfer_back', (int) $t['id'], (int) $it['id'], 1, (float) $it['cylinder_unit_cost'], $now);
         $this->db->table('stock_transfer_items')->where('id', (int) $it['id'])->update(['receive_status' => $itemStatus, 'received_gas_weight_kg' => $itemStatus === 'missing' ? 0 : null]);
+    }
+
+    /**
+     * A reopened line not found on the new receipt: written off at the receiver. The cylinder record stays
+     * (voided, not in stock), the gas goes to the wastage log; the sender's stock does not change.
+     */
+    protected function writeOffAtReceiver(array $t, array $it, array $u, int $atLocationId, int $userId, string $now): void
+    {
+        $this->db->table('cylinder_units')->where('id', (int) $u['id'])->update(['location_id' => $atLocationId, 'status' => 'voided', 'gas_weight_kg' => 0, 'custody_customer_id' => null]);
+        $gas = $it['sent_status'] === 'filled' ? (float) $it['sent_gas_weight_kg'] : 0.0;
+        if ($gas > 0.0005) {
+            $this->db->table('inventory_wastage_logs')->insert([
+                'location_id' => $atLocationId, 'cylinder_type_id' => (int) $it['cylinder_type_id'], 'cylinder_unit_id' => (int) $u['id'],
+                'gas_weight_kg' => $gas, 'reason' => mb_substr('Not found on receiving reopened transfer ' . $t['transfer_no'] . ' after branch refresh', 0, 255),
+                'source_type' => 'transfer_writeoff', 'source_id' => (int) $t['id'], 'created_by' => $userId, 'created_at' => $now,
+            ]);
+        }
+        $this->db->table('stock_transfer_items')->where('id', (int) $it['id'])->update(['receive_status' => 'written_off', 'received_gas_weight_kg' => 0]);
     }
 
     protected function assertSendable(array $u, int $fromId): void

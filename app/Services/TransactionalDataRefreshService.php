@@ -17,6 +17,14 @@ class TransactionalDataRefreshService
 
         $tables = [
             'audit_logs',
+            // Newer tables (transfers, decanting, special rates, purchase rate edits): left behind they pointed at deleted rows.
+            'stock_transfer_items',
+            'stock_transfers',
+            'gas_decant_sources',
+            'gas_decant_items',
+            'gas_decants',
+            'purchase_rate_changes',
+            'customer_rates',
             'cost_layer_usage',
             'cost_layers',
             'cost_layer_state',

@@ -264,6 +264,15 @@ Screen: Cash & Expenses → Loans (`/loans`), permission `LOAN_MANAGE` (Admin by
 - A loan is a liability: never sales, profit or expense. Cash entries post counter cash `loan_received` (IN) / `loan_repayment` (OUT) and need an open cash session; cheque / online do not touch the counter.
 - Entries are voided with a reason, never deleted; the void reverses the cash in the session it was posted in. A received loan cannot be voided while part of it is repaid (void the repayment first). Lender opening balance is fixed once entries exist.
 
+## Refresh one branch (owner decision 2026-12-07)
+Configuration -> Database Backup -> Refresh tab -> **Refresh This Branch** (Admin, `DatabaseBackup::refreshBranch`, `BranchDataRefreshService`, migration 058). For a branch that entered test data and restarts from zero.
+- Split purchasing mode only. Refused while the branch has transfers it sent still in transit, or posted purchases linking it with another branch (Central period). Safety backup first, branch code typed to confirm, one DB transaction with foreign keys on (any missed reference rolls everything back).
+- Removes the branch's sales, custody, deposits, receipts, purchases, supplier payments, opening stock, cylinders, stock history, decanting, fill / empty, wastage, adjustments, old issued cylinders, cost layers, counter cash (counters stay), expenses, lenders and loans. Keeps users, Shop Settings, rates and customer special rates, audit log. System Date follows today again.
+- Transfers the branch received go back to In Transit per cylinder (`stock_transfers.reopened_at`, `stock_transfer_items.reopened`): the latest received transfer line of every cylinder now at the branch. A cylinder that moved on to another branch keeps its received line. On receiving a reopened line, unticked = **written off at the receiver** (`receive_status = written_off`, cylinder voided there, gas in the wastage log), not returned. The sender may cancel instead. Receive / cancel handle only pending lines.
+- Cylinders the branch sent to other branches stay there. Its own missing / cancelled outgoing lines are deleted.
+- Customers with this home branch: deleted when no other branch used them, else opening balance cleared. Head Office refresh also clears supplier opening balances.
+- Test: `tests/e2e/branch-refresh.spec.mjs` (BR-01..05, own branch BRT).
+
 ## Counter Cash History export (owner decision 2026-12-04)
 - Counter Cash History has Export Excel (.csv) and Export PDF in a Dr/Cr ledger: Sr., Date, Details, Dr. (IN), Cr. (OUT), Balance (DR / CR). The first row is the Opening Balance = net cash before the From date (`CashService::balanceBefore`), the last row is the Total. All rows are exported, not only the visible page.
 - Closing a session posts no cash OUT, so a later session's Opening Float is cash carried over: it is listed with blank Dr/Cr and not added. Only the first session of each counter adds its float (`CashService::IN_BALANCE_SQL`).
