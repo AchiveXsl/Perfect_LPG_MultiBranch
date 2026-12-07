@@ -271,6 +271,7 @@ Configuration -> Database Backup -> Refresh tab -> **Refresh This Branch** (Admi
 - Transfers the branch received go back to In Transit per cylinder (`stock_transfers.reopened_at`, `stock_transfer_items.reopened`): the latest received transfer line of every cylinder now at the branch. A cylinder that moved on to another branch keeps its received line. On receiving a reopened line, unticked = **written off at the receiver** (`receive_status = written_off`, cylinder voided there, gas in the wastage log), not returned. The sender may cancel instead. Receive / cancel handle only pending lines.
 - Cylinders the branch sent to other branches stay there. Its own missing / cancelled outgoing lines are deleted.
 - Customers with this home branch: deleted when no other branch used them, else opening balance cleared. Head Office refresh also clears supplier opening balances.
+- The old full refresh (Refresh Transactional Data, empties ALL branches) is shown and accepted only at the Head Office (`BranchContext::isHeadOffice()` in the view and in `refreshTransactionalData`), owner decision 2026-12-07, after it was used by mistake from a child branch.
 - Test: `tests/e2e/branch-refresh.spec.mjs` (BR-01..05, own branch BRT).
 
 ## Counter Cash History export (owner decision 2026-12-04)
