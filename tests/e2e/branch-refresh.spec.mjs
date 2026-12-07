@@ -57,6 +57,19 @@ async function branchStock(page, name) {
   return [t[1] || 0, t[2] || 0, t[3] || 0];
 }
 
+// Every branch's stock row except BRT, as text: must be identical before and after BRT's refresh.
+let othersBefore = '';
+async function otherBranchesStock(page) {
+  await page.goto('reports/inventory-detail?branches=all', { waitUntil: 'load' });
+  const rows = page.locator('.card', { hasText: 'Stock by Branch' }).locator('tbody tr');
+  const out = [];
+  for (let i = 0; i < await rows.count(); i++) {
+    const t = (await rows.nth(i).innerText()).replace(/\s+/g, ' ').trim();
+    if (!t.includes(BR.name)) out.push(t);
+  }
+  return out.join('\n');
+}
+
 async function openRefreshTab(page) {
   await page.goto('database-backup', { waitUntil: 'load' });
   await page.locator('#refresh-tab').click();
@@ -161,6 +174,8 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('received');
   hoStockBefore = await branchStock(page, hoName);
+  othersBefore = await otherBranchesStock(page);
+  expect(othersBefore).toContain(hoName);
 });
 
 test('BR-03 refresh BRT: wrong code refused, then its data is cleared and the received transfer is in transit again', async ({ page }) => {
@@ -185,8 +200,9 @@ test('BR-03 refresh BRT: wrong code refused, then its data is cleared and the re
   await page.goto('cash/history?from=2000-01-01', { waitUntil: 'load' });
   await expect(page.locator('table.datatable tbody')).not.toContainText('BR-02 test cash');
   expect(await branchStock(page, BR.name)).toEqual([0, 0, 0]);
-  // The Head Office did not change: the cylinder BRT sent back stays there.
+  // The Head Office did not change (the cylinder BRT sent back stays there), nor did any other branch.
   expect(await branchStock(page, hoName)).toEqual(hoStockBefore);
+  expect(await otherBranchesStock(page)).toBe(othersBefore);
 
   // The transfer is in transit again: one line on the way, the line of the cylinder that went back stays received.
   await page.goto(inTransferUrl, { waitUntil: 'load' });
@@ -224,6 +240,7 @@ test('BR-05 a second refresh of BRT works with the written-off cylinder; origina
   await page.goto(inTransferUrl, { waitUntil: 'load' });
   await expect(page.locator('#receiveForm tbody')).toContainText('Written off at receiver');
   expect(await branchStock(page, hoName)).toEqual(hoStockBefore);
+  expect(await otherBranchesStock(page)).toBe(othersBefore);
 
   await switchBranch(page, hoName);
   if (originalMode === 'central') {
