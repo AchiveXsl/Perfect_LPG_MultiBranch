@@ -48,6 +48,11 @@ Record PASS / FAIL and the exact error in the Status column.
 | MB-30 | Loans | Lender with 1,000 opening; receive 50,000; repay 20,000; repay 40,000; void repayment | Owed 31,000; over-repayment refused; after void 51,000 | PASS |
 | MB-31 | Expenses | Post expense; filter Jan 2020; Export PDF | Shown in current month; none in 2020; PDF opens | PASS |
 | MB-32 | Transfers | Days back = 2; dispatch dated 5 days ago, tomorrow, now; filter Jan 2020; receive dated before dispatch, then now | Refused (Shop Settings), refused (future), dispatched; in-transit row still listed; receive refused, then received; received row hidden in 2020 filter | PASS |
+| BR-01 | Branch refresh | Central mode: Database Backup → Refresh tab | Refresh This Branch shows "Purchasing mode is Central", no form (checked only when the server is Central) | PASS |
+| BR-02 | Branch refresh | Head Office sends 2 cylinders to BRT, BRT receives, sends 1 back (received), opens cash with a manual cash in | Setup posts | PASS |
+| BR-03 | Branch refresh | Refresh BRT: wrong code, then BRT | Wrong code refused; BRT cash and stock empty; Head Office and every other branch stock unchanged; transfer reopened: 1 line On the way, the line of the cylinder sent back stays Received | PASS |
+| BR-04 | Branch refresh | Receive the reopened transfer with the line unticked | Written off at BRT; nothing returned to the Head Office; BRT stock 0 | PASS |
+| BR-05 | Branch refresh | Refresh BRT again | Works with the written-off cylinder; other branches unchanged | PASS |
 
 ## Progress
 
@@ -63,3 +68,4 @@ Automated: `tests/e2e/multibranch.spec.mjs` (run on a fresh database: schema.sql
 
 Not automated yet (test by hand): MB-09, MB-10, MB-11 (credit through POS), MB-14, MB-15, MB-19, MB-21 opening-balance detail, MB-23.
 Bug found and fixed by this run: customer list and Customer Receipts crashed with `Class "AppModelsCustomerModel" not found` (namespace backslashes lost in an edit).
+| 2026-12-07 | Railway deploy (028d281 + test-only fixes), migration 058 via the login page | branch-refresh BR-01..05 **5/5 PASS**, transfer-backdate TB-01..03 **3/3 PASS**. BR-01 Central check not exercised (Railway is Split). First two runs failed on test issues only: back-send in the same minute as the receipt, cash Post button selector; the re-run cleanup also showed the in-transit blocker working. multibranch MB not run (needs a fresh DB). `php -l` not run (no PHP on the dev PC); the Railway run executed every changed PHP file |

@@ -86,8 +86,9 @@ test('BR-01 Central mode: the branch refresh is not offered', async ({ page }) =
   test.setTimeout(180_000);
   page.on('dialog', d => d.accept());
   await enterHo(page);
-  originalMode = await purchaseMode(page);
-  if (originalMode === 'central') {
+  // LPG_RESTORE_MODE (central / split) overrides what to put back, for a re-run after an interrupted run.
+  originalMode = process.env.LPG_RESTORE_MODE || await purchaseMode(page);
+  if ((await purchaseMode(page)) === 'central') {
     await openRefreshTab(page);
     await expect(page.locator('#branchRefreshBlocked')).toContainText('Purchasing mode is Central');
     await expect(page.locator('#branchRefreshForm')).toHaveCount(0);
@@ -101,9 +102,38 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   page.on('dialog', d => d.accept());
   await enterHo(page);
 
-  // The throwaway branch.
+  // The throwaway branch. On a re-run it already has data: refresh it, then the Head Office cancels what was reopened.
   await page.goto('branches', { waitUntil: 'load' });
-  if (!(await page.locator('.content-wrap table').first().innerText()).includes(BR.name)) {
+  if ((await page.locator('.content-wrap table').first().innerText()).includes(BR.name)) {
+    // Transfers BRT sent that are still in transit block its refresh: the Head Office receives them first.
+    await page.goto('stock-transfers?from=2000-01-01&to=2099-12-31', { waitUntil: 'load' });
+    const incoming = page.locator('tbody tr', { hasText: BR.name + ' → ' }).filter({ hasText: 'In transit' }).locator('a');
+    const inHrefs = [];
+    for (let i = 0; i < await incoming.count(); i++) inHrefs.push(await incoming.nth(i).getAttribute('href'));
+    for (const href of inHrefs) {
+      await page.goto(href, { waitUntil: 'load' });
+      await page.locator('#receiveForm button[type="submit"]').click();
+      await page.waitForLoadState('load');
+      expect(await alertText(page)).toContain('received');
+    }
+    await switchBranch(page, BR.name);
+    await refreshBranch(page, BR.code);
+    expect(await alertText(page)).toContain('was refreshed and starts from zero');
+    await switchBranch(page, hoName);
+    await page.goto('stock-transfers?from=2000-01-01&to=2099-12-31', { waitUntil: 'load' });
+    const open = page.locator('tbody tr', { hasText: '→ ' + BR.name }).filter({ hasText: 'In transit' }).locator('a');
+    const hrefs = [];
+    for (let i = 0; i < await open.count(); i++) hrefs.push(await open.nth(i).getAttribute('href'));
+    for (const href of hrefs) {
+      await page.goto(href, { waitUntil: 'load' });
+      await page.locator('#cancelTransferBtn').click();
+      await expect(page.locator('#cancelTransferModal')).toBeVisible();
+      await page.fill('#cancelReason', 'BR re-run cleanup');
+      await page.locator('#cancelTransferConfirm').click();
+      await page.waitForLoadState('load');
+      expect(await alertText(page)).toContain('cancelled');
+    }
+  } else {
     await page.locator('a[data-bs-target="#branchForm"]').click();
     const form = page.locator('#branchForm');
     await form.locator('input[name="code"]').fill(BR.code);
@@ -139,6 +169,8 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   expect(await alertText(page)).toContain('received');
 
   // BRT sends one of them back to the Head Office, which receives it: that cylinder must stay at the Head Office.
+  // The dispatch form works in whole minutes: wait for the next minute so the receipt is before the dispatch.
+  await page.waitForTimeout(61_000);
   await page.goto('stock-transfers/new', { waitUntil: 'load' });
   const hoValue = await page.locator('select[name="to_location_id"] option', { hasText: hoName }).first().getAttribute('value');
   await page.locator('select[name="to_location_id"]').selectOption(hoValue);
@@ -164,7 +196,7 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   await move.locator('input[name="amount"]').fill('1234');
   await move.locator('select[name="direction"]').selectOption('in');
   await move.locator('[name="notes"]').fill('BR-02 test cash');
-  await move.locator('button[type="submit"]').click();
+  await move.locator('button').click();
   await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('Cash movement posted');
 
