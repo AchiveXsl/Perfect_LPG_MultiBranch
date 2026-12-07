@@ -13,7 +13,8 @@ use RuntimeException;
  * - Cylinders the branch received on a transfer go back to In Transit (the transfer is reopened), so the
  *   receiver can receive them again or the sender can cancel. A cylinder that later moved on to another
  *   branch keeps its received line.
- * - Cylinders the branch sent to another branch stay there.
+ * - Cylinders the branch sent to another branch stay there; transfers it sent that are still in transit stay in
+ *   transit (the other branch receives them, or a cancel brings them back into this branch).
  * - Customers whose home branch is this one are deleted when no other branch used them, else their opening
  *   balance is cleared.
  * Everything runs in one transaction with foreign keys checked, so a missed reference rolls it all back.
@@ -34,11 +35,8 @@ class BranchDataRefreshService
         if (BranchContext::purchaseMode() !== 'split') {
             $out[] = 'Purchasing mode is Central. A single branch can be refreshed only in Split mode (Shop Settings of the Head Office).';
         }
-        $sending = $this->db->query("SELECT transfer_no FROM stock_transfers WHERE from_location_id=? AND status='in_transit' ORDER BY id LIMIT 10", [$locationId])->getResultArray();
-        if ($sending) {
-            $out[] = 'Transfers sent by this branch are still in transit: ' . implode(', ', array_column($sending, 'transfer_no'))
-                . '. They must be received by the other branch or cancelled first.';
-        }
+        // Transfers this branch sent that are still in transit do not block (owner decision 2026-12-07): they stay in
+        // transit, the other branch can still receive them, and a cancel brings the cylinders back into this branch.
         // Purchases from the Central period that link this branch with another one.
         $linked = $this->db->query(
             "SELECT DISTINCT p.purchase_no FROM purchase_items pi JOIN purchases p ON p.id=pi.purchase_id
@@ -67,6 +65,7 @@ class BranchDataRefreshService
             'cylinders' => $c("SELECT COUNT(*) n FROM cylinder_units WHERE location_id=? AND status<>'in_transit'"),
             'transfers_to_reopen' => count(array_unique(array_column($this->reopenLines($locationId), 'transfer_id'))),
             'cylinders_to_reopen' => count($this->reopenLines($locationId)),
+            'sent_in_transit' => $c("SELECT COUNT(*) n FROM stock_transfers WHERE from_location_id=? AND status='in_transit'"),
             'customers_home' => $c('SELECT COUNT(*) n FROM customers WHERE home_location_id=?'),
         ];
     }
