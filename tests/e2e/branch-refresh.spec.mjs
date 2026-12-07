@@ -2,7 +2,7 @@
 // Uses its own throwaway branch "BR Refresh Test" (code BRT), never the Head Office or other branches.
 // Sets Purchasing mode to Split for the test and puts the original mode back at the end.
 // Run: LPG_BASE_URL=<test server> npx playwright test tests/e2e/branch-refresh.spec.mjs --headed
-// Needs admin / admin123, the Head Office card MAIN and at least 2 free cylinders of one type at the Head Office.
+// Needs admin / admin123, the Head Office card MAIN and at least 3 free cylinders of one type at the Head Office.
 // Test database only: it deletes the data of branch BRT.
 import { test, expect } from '@playwright/test';
 
@@ -13,6 +13,7 @@ const alertText = page => page.locator('.alert').allInnerTexts().then(t => t.joi
 let hoName = '';
 let originalMode = '';
 let inTransferUrl = '';
+let sentPendingUrl = '';
 let hoStockBefore = null;
 
 async function enterHo(page) {
@@ -97,7 +98,7 @@ test('BR-01 Central mode: the branch refresh is not offered', async ({ page }) =
   expect(await purchaseMode(page)).toBe('split');
 });
 
-test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1 back, has counter cash', async ({ page }) => {
+test('BR-02 setup: branch BRT receives 3 cylinders from the Head Office, sends 1 back (received) and 1 more (left in transit), has counter cash', async ({ page }) => {
   test.setTimeout(420_000);
   page.on('dialog', d => d.accept());
   await enterHo(page);
@@ -151,11 +152,11 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   for (const kind of ['empty', 'filled']) {
     const inputs = page.locator(`input[name$="[${kind}]"]`);
     for (let i = 0; i < await inputs.count() && !picked; i++) {
-      if (Number(await inputs.nth(i).getAttribute('max')) >= 2) { await inputs.nth(i).fill('2'); picked = true; }
+      if (Number(await inputs.nth(i).getAttribute('max')) >= 3) { await inputs.nth(i).fill('3'); picked = true; }
     }
     if (picked) break;
   }
-  expect(picked, 'two free cylinders of one type at the Head Office').toBe(true);
+  expect(picked, 'three free cylinders of one type at the Head Office').toBe(true);
   await page.locator('#transferForm button[type="submit"]').click();
   await page.waitForLoadState('load');
   expect(await alertText(page)).toContain('dispatched');
@@ -188,6 +189,23 @@ test('BR-02 setup: branch BRT receives 2 cylinders from the Head Office, sends 1
   expect(await alertText(page)).toContain('dispatched');
   const backUrl = page.url();
 
+  // One more cylinder to the Head Office, left in transit: it must stay in transit through the refresh.
+  await page.goto('stock-transfers/new', { waitUntil: 'load' });
+  await page.locator('select[name="to_location_id"]').selectOption(hoValue);
+  let sent2 = false;
+  for (const kind of ['empty', 'filled']) {
+    const inputs = page.locator(`input[name$="[${kind}]"]`);
+    for (let i = 0; i < await inputs.count() && !sent2; i++) {
+      if (Number(await inputs.nth(i).getAttribute('max')) >= 1) { await inputs.nth(i).fill('1'); sent2 = true; }
+    }
+    if (sent2) break;
+  }
+  expect(sent2).toBe(true);
+  await page.locator('#transferForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('dispatched');
+  sentPendingUrl = page.url();
+
   // Counter cash at BRT: a session with a manual cash in.
   await page.goto('cash', { waitUntil: 'load' });
   const open = page.locator('form[action$="cash/open"] button');
@@ -218,7 +236,10 @@ test('BR-03 refresh BRT: wrong code refused, then its data is cleared and the re
 
   await openRefreshTab(page);
   await expect(page.locator('#branchRefreshCard')).toContainText(BR.name);
+  // The transfer BRT sent that is still in transit does not block the refresh.
+  await expect(page.locator('#branchRefreshBlocked')).toHaveCount(0);
   await expect(page.locator('#branchRefreshCounts')).toContainText('1 received transfer(s) with 1 cylinder(s) go back to In Transit');
+  await expect(page.locator('#branchRefreshCounts')).toContainText('1 transfer(s) sent by this branch stay in transit');
 
   await refreshBranch(page, 'WRONG');
   expect(await alertText(page)).toContain('Type the branch code BRT');
@@ -243,6 +264,18 @@ test('BR-03 refresh BRT: wrong code refused, then its data is cleared and the re
   await expect(page.locator('#receiveForm tbody')).toContainText('On the way');
   await expect(page.locator('#receiveForm tbody')).toContainText('Received');
   await expect(page.locator('#receiveForm .arrived')).toHaveCount(1);
+
+  // The transfer BRT sent is still in transit and the Head Office receives it as normal.
+  await switchBranch(page, hoName);
+  await page.goto(sentPendingUrl, { waitUntil: 'load' });
+  await expect(page.locator('h4')).toContainText('In transit');
+  await expect(page.locator('#receiveForm .arrived')).toHaveCount(1);
+  await page.locator('#receiveForm button[type="submit"]').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('received: 1 cylinder(s) added to stock');
+  // New baselines: the Head Office now holds that cylinder too.
+  hoStockBefore = await branchStock(page, hoName);
+  othersBefore = await otherBranchesStock(page);
 });
 
 test('BR-04 receiving the reopened transfer: a cylinder not ticked is written off at BRT, not returned', async ({ page }) => {
