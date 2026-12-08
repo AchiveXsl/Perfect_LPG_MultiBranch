@@ -290,6 +290,61 @@ class Reports extends Controller
         return view('reports/customer_balances', ['title' => 'Customer Balances by Branch', 'scope' => $scope, 'rows' => $rows]);
     }
 
+    /**
+     * One branch for the stock reports: ?branch=id when the user may see all branches, else the current branch.
+     * @return array{id:int,name:string,branches:array,canPick:bool}
+     */
+    private function singleBranch(): array
+    {
+        $all = BranchContext::branchesFor((int) session()->get('user_id'));
+        $canPick = PermissionService::allows('REPORT_ALL_BRANCHES') && count($all) > 1;
+        $id = BranchContext::currentId();
+        $asked = (int) $this->request->getGet('branch');
+        if ($canPick && $asked > 0 && isset($all[$asked])) $id = $asked;
+        return ['id' => $id, 'name' => (string) ($all[$id]['name'] ?? ''), 'branches' => array_values($all), 'canPick' => $canPick];
+    }
+
+    /** From / To for the stock reports: default the 1st of the System Date month to the System Date. */
+    private function monthRange(int $locationId): array
+    {
+        $today = BranchContext::today($locationId);
+        $valid = static fn($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && strtotime($v) !== false;
+        $from = $this->request->getGet('from');
+        $to = $this->request->getGet('to');
+        $from = $valid($from) ? $from : substr($today, 0, 8) . '01';
+        $to = $valid($to) ? $to : $today;
+        if ($from > $to) [$from, $to] = [$to, $from];
+        return [$today, $from, $to];
+    }
+
+    /** Stock Ledger: every stock change with the balance after it (StockLedgerService::ledger). */
+    public function stockLedger()
+    {
+        if ($r = $this->guard()) return $r;
+        $branch = $this->singleBranch();
+        [$today, $from, $to] = $this->monthRange($branch['id']);
+        $typeId = (int) $this->request->getGet('type') ?: null;
+        $data = (new \App\Services\StockLedgerService())->ledger($branch['id'], $from, $to, $typeId);
+        return view('reports/stock_ledger', $data + [
+            'title' => 'Stock Ledger', 'branch' => $branch, 'from' => $from, 'to' => $to, 'today' => $today, 'typeId' => $typeId,
+            'categories' => \App\Services\StockLedgerService::CATEGORIES,
+        ]);
+    }
+
+    /** Stock Loss History: gas and cylinders that left the stock without a sale (StockLedgerService::losses). */
+    public function stockLoss()
+    {
+        if ($r = $this->guard()) return $r;
+        $branch = $this->singleBranch();
+        [$today, $from, $to] = $this->monthRange($branch['id']);
+        $typeId = (int) $this->request->getGet('type') ?: null;
+        $data = (new \App\Services\StockLedgerService())->losses($branch['id'], $from, $to, $typeId);
+        $types = Database::connect()->table('cylinder_types')->where('is_active', 1)->orderBy('sort_order')->orderBy('code')->get()->getResultArray();
+        return view('reports/stock_loss', $data + [
+            'title' => 'Stock Loss History', 'branch' => $branch, 'from' => $from, 'to' => $to, 'today' => $today, 'typeId' => $typeId, 'typeList' => $types,
+        ]);
+    }
+
     public function stock()
     {
         if ($r = $this->guard()) return $r;
