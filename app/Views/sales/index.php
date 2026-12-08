@@ -470,7 +470,7 @@ $initialTransactionType = in_array((string)$defaultTransactionType, $posVisibleT
 <div class="modal fade" id="issuePickerModal" tabindex="-1"><div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
   <div class="modal-header"><h5 class="modal-title">Select Cylinders to Issue</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
   <div class="modal-body">
-    <div class="row g-2 mb-3"><div class="col-md-5"><label class="form-label">Cylinder Type</label><select id="issuePickerType" class="form-select"><option value="">Select</option><?php foreach($types as $t): $unitsForType=array_values(array_filter($availableCustodyUnits ?? [], static fn($u)=>(int)($u['cylinder_type_id']??0)===(int)$t['id'])); $gasForType=(float)($filledStock[$t['id']]??0); $qtyForType=count($unitsForType); ?><option value="<?= (int)$t['id'] ?>"><?= esc($t['code'].' — '.$t['name'].' — Available Stock: '.number_format($gasForType,2).' KG ('.$qtyForType.' cylinder'.($qtyForType===1?'':'s').')') ?></option><?php endforeach; ?></select></div><div class="col-md-4"><label class="form-label">Filled / Empty</label><select id="issuePickerStatus" class="form-select"><option value="filled">Filled / Partially Filled</option><option value="empty">Empty</option></select></div><div class="col-md-3 d-flex align-items-end"><span class="small text-muted" id="issuePickerCount"></span></div></div>
+    <div class="row g-2 mb-3"><div class="col-md-5"><label class="form-label">Cylinder Type</label><select id="issuePickerType" class="form-select"><option value="">Select</option><?php foreach($types as $t): $unitsForType=array_values(array_filter($availableCustodyUnits ?? [], static fn($u)=>(int)($u['cylinder_type_id']??0)===(int)$t['id'])); $gasForType=(float)($filledStock[$t['id']]??0); $qtyForType=count($unitsForType); ?><option value="<?= (int)$t['id'] ?>"><?= esc($t['code'].' — '.$t['name'].' — Available Stock: '.number_format($gasForType,2).' KG ('.$qtyForType.' cylinder'.($qtyForType===1?'':'s').')') ?></option><?php endforeach; ?></select></div><div class="col-md-3"><label class="form-label">Filled / Empty</label><select id="issuePickerStatus" class="form-select"><option value="filled">Filled / Partially Filled</option><option value="empty">Empty</option></select></div><div class="col-md-2"><label class="form-label" for="issuePickerQty">Quantity</label><input id="issuePickerQty" type="number" min="0" step="1" class="form-control" placeholder="0" title="How many cylinders to issue. They are ticked automatically; tick or untick cards to change the choice."></div><div class="col-md-2 d-flex align-items-end"><span class="small text-muted" id="issuePickerCount"></span></div></div>
     <div id="issuePickerCards" class="d-flex flex-wrap gap-2"></div>
   </div>
   <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-primary" id="confirmIssuePicker">OK / Add Line</button></div>
@@ -956,6 +956,7 @@ function resetTransactionFormState(){
   resetValue('returnOverallRate','');
   resetValue('issuePickerType','');
   resetValue('issuePickerStatus','filled');
+  resetValue('issuePickerQty','');
   resetValue('returnPickerType','');
   resetValue('returnPickerStatus','');
   resetValue('paymentReferenceNote','');
@@ -1078,7 +1079,29 @@ function issuePickerRender(){
  document.getElementById('issuePickerCount').textContent=units.length+' available';
  if(!typeId){box.innerHTML='<div class="text-muted">Select a cylinder type.</div>';return;}
  if(!units.length){box.innerHTML='<div class="alert alert-warning w-100">No available cylinders match this filter.</div>';return;}
+ // Auto pick by Quantity takes full cylinders first, then the part-filled with the most gas, so show them in that order.
+ units=units.map((u,i)=>({u,i})).sort((a,b)=>(Number(b.u.gas_weight_kg||0)-Number(a.u.gas_weight_kg||0))||(a.i-b.i)).map(x=>x.u);
  box.innerHTML=units.map(u=>{const gas=Number(u.gas_weight_kg||0),cap=Number(u.capacity_kg||0),isEmpty=gas<=0.00001,isFull=!isEmpty&&gas>=cap-0.00001,label=isEmpty?'Empty':(isFull?'Filled':'Partially Filled'),statusClass=isEmpty?'issue-status-empty':(isFull?'issue-status-filled':'issue-status-partial');return '<label class="btn btn-sm btn-outline-secondary text-start cylinder-option position-relative '+statusClass+'"><input type="checkbox" class="issuePickCheck" value="'+u.id+'" style="position:absolute;opacity:0"><span class="cylinder-art" aria-hidden="true"></span><span class="cylinder-copy"><span class="cylinder-code">'+escapeHtml(u.unit_code)+'</span><span class="cylinder-name">'+escapeHtml(u.cylinder_name||u.cylinder_code||'')+'</span><span class="cylinder-gas"><strong>'+gas.toFixed(2)+' KG</strong> <span class="cylinder-status">'+label+'</span></span></span></label>';}).join('');
+ document.getElementById('issuePickerQty').max=String(units.length);
+ box.querySelectorAll('.issuePickCheck').forEach(cb=>cb.onchange=issuePickerSyncQty);
+ issuePickerApplyQty();
+}
+/* Quantity box and cards stay in step: typing a quantity ticks that many cards from the top
+   (full first), ticking or unticking a card sets the quantity to the number ticked. */
+function issuePickerApplyQty(){
+ const qtyInput=document.getElementById('issuePickerQty'),checks=[...document.querySelectorAll('#issuePickerCards .issuePickCheck')];
+ if(qtyInput.value===''){checks.forEach(cb=>cb.checked=false);return;}
+ let qty=Math.floor(Number(qtyInput.value));
+ if(!Number.isFinite(qty)||qty<0)qty=0;
+ if(qty>checks.length)qty=checks.length;
+ if(String(qty)!==qtyInput.value)qtyInput.value=String(qty);
+ const ticked=checks.filter(cb=>cb.checked);
+ if(ticked.length>qty){ticked.slice(qty).forEach(cb=>cb.checked=false);}
+ else{let need=qty-ticked.length;for(const cb of checks){if(need<=0)break;if(!cb.checked){cb.checked=true;need--;}}}
+}
+function issuePickerSyncQty(){
+ const n=document.querySelectorAll('#issuePickerCards .issuePickCheck:checked').length;
+ document.getElementById('issuePickerQty').value=n?String(n):'';
 }
 function renderIssueLines(){
  const body=document.getElementById('issueLinesBody'),empty=document.getElementById('issueEmpty');
@@ -1146,6 +1169,7 @@ function openIssuePicker(){
  if(!selectedCustomerId()){alert('Select a customer first.');return;}
  document.getElementById('issuePickerType').value='';
  document.getElementById('issuePickerStatus').value='filled';
+ document.getElementById('issuePickerQty').value='';
  issuePickerRender();
  bootstrap.Modal.getOrCreateInstance(document.getElementById('issuePickerModal')).show();
 }
@@ -1195,7 +1219,7 @@ function setCustodyLists(){renderIssueLines();renderReturnLines();updateRefund()
 function updateRefund(){const available=Number((window.depositBalances||{})[selectedCustomerId()]||0);const el=document.getElementById('refundAvailable');el.textContent=fmtMoney(available);el.dataset.value=available.toFixed(2);const refund=document.getElementById('refundAmount');if(Number(refund.value||0)>available)refund.value=available.toFixed(2);}
 
 
-document.getElementById('issuePickerType').onchange=issuePickerRender;document.getElementById('issuePickerStatus').onchange=issuePickerRender;document.getElementById('openIssuePicker').onclick=openIssuePicker;document.getElementById('confirmIssuePicker').onclick=addIssueSelection;
+document.getElementById('issuePickerType').onchange=issuePickerRender;document.getElementById('issuePickerQty').oninput=issuePickerApplyQty;document.getElementById('issuePickerStatus').onchange=issuePickerRender;document.getElementById('openIssuePicker').onclick=openIssuePicker;document.getElementById('confirmIssuePicker').onclick=addIssueSelection;
 document.getElementById('returnPickerType').onchange=returnPickerRender;document.getElementById('returnPickerStatus').onchange=returnPickerRender;document.getElementById('openReturnPicker').onclick=openReturnPicker;document.getElementById('confirmReturnPicker').onclick=addReturnSelection;
 document.getElementById('refundAmount').oninput=recalc;
 const applyReturnRate=document.getElementById('applyReturnRate');
