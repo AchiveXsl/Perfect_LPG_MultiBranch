@@ -289,6 +289,10 @@ Configuration -> Database Backup -> Refresh tab -> **Refresh This Branch** (Admi
 - A purchase with a cash payment cannot be dated before the open counter session opened.
 - A refill takes only empty cylinders with no stock movement after the purchase date.
 
+## Purchase void after voided transactions (fix 2026-12-10)
+- `PurchaseService::void()` refuses a void while a purchased or refilled cylinder was used by another posted transaction. Movements, custody rows and sale-line links of **voided sales** and **voided gas decantings** do not count (`notReversedSql()`): their void already put the stock back and gave the cost back to the layers it came from.
+- A **cancelled transfer** still blocks: its cancel returns the cost as a new `transfer_back` layer, not to the purchase layer, so voiding the purchase would leave that layer behind.
+
 ## Purchase rate edit (owner decision 2026-11-24)
 - Purchases → History → a purchase → **Edit Rates** (PURCHASE_MANAGE, purchase of the current branch, not voided). Only the rate changes; quantity and stock never do. Reason required. Code: `PurchaseService::changeRates()` / `lineStockUse()`, history in `purchase_rate_changes` (migration 050).
 - Line total, purchase subtotal / total and `credit_amount` move by the difference (supplier payable adjusts; money already paid stays). The line cost layer takes the new unit cost.
