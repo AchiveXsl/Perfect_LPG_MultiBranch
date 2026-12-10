@@ -22,15 +22,18 @@ class Dashboard extends Controller
     private function dateRange(): array
     {
         $today = \App\Services\BranchContext::today();
+        // Default period: the 1st of the System Date's month up to the System Date (owner decision 2026-12-10).
+        $monthStart = substr($today, 0, 8) . '01';
         $from = trim((string) $this->request->getGet('from'));
         $to = trim((string) $this->request->getGet('to'));
+        $noFilter = $from === '' && $to === '';
 
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $from = $today;
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) $to = $from;
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $from = $monthStart;
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) $to = $noFilter ? $today : $from;
 
         $fromTs = strtotime($from);
         $toTs = strtotime($to);
-        if ($fromTs === false) { $from = $today; $fromTs = strtotime($from); }
+        if ($fromTs === false) { $from = $monthStart; $fromTs = strtotime($from); }
         if ($toTs === false || $toTs < $fromTs) $to = $from;
 
         return [
@@ -41,6 +44,7 @@ class Dashboard extends Controller
                 ? date('d M Y', strtotime($from))
                 : date('d M Y', strtotime($from)) . ' — ' . date('d M Y', strtotime($to)),
             'isToday' => $from === $today && $to === $today,
+            'isDefault' => $from === $monthStart && $to === $today,
         ];
     }
 
