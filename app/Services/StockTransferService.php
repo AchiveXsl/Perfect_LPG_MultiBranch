@@ -160,6 +160,8 @@ class StockTransferService
             $last = $this->db->table('inventory_movements m')->select('m.movement_at, m.source_type, u.unit_code')
                 ->join('cylinder_units u', 'u.id = m.cylinder_unit_id')
                 ->whereIn('m.cylinder_unit_id', array_keys($units))
+                // A transfer cancelled back to its dispatch time changed nothing and does not set the earliest date.
+                ->where('1=1' . TimelineGuard::notNoOpSql('m'), null, false)
                 ->orderBy('m.movement_at', 'DESC')->orderBy('m.id', 'DESC')->limit(1)->get()->getRowArray();
             $lastWhy = $last ? 'cylinder ' . $last['unit_code'] . ' was last moved then (' . self::movementLabel((string) $last['source_type']) . ')' : '';
             $now = $this->resolveDate($date, $fromId, $last['movement_at'] ?? null, $lastWhy);

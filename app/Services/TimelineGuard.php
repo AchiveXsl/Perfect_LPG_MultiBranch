@@ -61,7 +61,26 @@ class TimelineGuard
     public static function freeAtSql(string $unitAlias, string $at): string
     {
         $db = Database::connect();
-        return ' AND NOT EXISTS (SELECT 1 FROM inventory_movements tg_m WHERE tg_m.cylinder_unit_id = ' . $unitAlias . '.id AND tg_m.movement_at > ' . $db->escape(self::cutoff($at)) . ')';
+        return ' AND NOT EXISTS (SELECT 1 FROM inventory_movements tg_m WHERE tg_m.cylinder_unit_id = ' . $unitAlias . '.id AND tg_m.movement_at > ' . $db->escape(self::cutoff($at))
+            . self::notNoOpSql('tg_m') . ')';
+    }
+
+    /**
+     * SQL condition: movement $m is not half of a no-op transfer pair (owner decision 2026-12-10).
+     * A transfer cancelled back to its dispatch time writes a "sent" (transfer_out) and a "back in stock"
+     * (transfer_back) movement for the same cylinder, transfer and inventory type at exactly the same time.
+     * Together they change nothing, so they must not count as later use of the cylinder: otherwise a
+     * cancelled transfer would block the cylinder on every earlier date. A cancel dated later than the
+     * dispatch is not a pair (the cylinder really was away in between) and still counts.
+     * Used only where the system decides whether a cylinder is free on a date; stock balances, reports and
+     * void checks read every movement as before (the pair sums to zero there).
+     */
+    public static function notNoOpSql(string $m): string
+    {
+        return " AND NOT ({$m}.source_type IN ('transfer_out','transfer_back') AND EXISTS (SELECT 1 FROM inventory_movements tg_p"
+            . " WHERE tg_p.cylinder_unit_id = {$m}.cylinder_unit_id AND tg_p.source_id = {$m}.source_id"
+            . " AND tg_p.source_type = IF({$m}.source_type = 'transfer_out', 'transfer_back', 'transfer_out')"
+            . " AND tg_p.inventory_type = {$m}.inventory_type AND tg_p.movement_at = {$m}.movement_at))";
     }
 
     /** @param string $doing what is being posted, e.g. "this sale" */
@@ -80,7 +99,7 @@ class TimelineGuard
             $rows = $db->query(
                 'SELECT m.cylinder_unit_id, m.movement_at, m.source_type, m.source_id, m.location_id, u.unit_code
                  FROM inventory_movements m LEFT JOIN cylinder_units u ON u.id = m.cylinder_unit_id
-                 WHERE m.cylinder_unit_id = ? AND m.id <= ? AND m.movement_at > ?
+                 WHERE m.cylinder_unit_id = ? AND m.id <= ? AND m.movement_at > ?' . self::notNoOpSql('m') . '
                  ORDER BY m.movement_at DESC LIMIT 1',
                 // Back-dated: only a movement on a later date conflicts. Today: any later movement does.
                 [(int) $n['cylinder_unit_id'], $mark, self::cutoff((string) $n['at'])]

@@ -177,6 +177,73 @@ test('TB-03 cancel defaults to the dispatch time, so the same cylinder can be se
   expect(hoName).not.toBe('');
 });
 
+test('TB-04 a transfer cancelled back to its dispatch time does not block the cylinder on an earlier date', async ({ page }) => {
+  // Production case 2026-12-10: Godam sent cylinders dated 04-Nov, cancelled ("date wrong"), then could not send
+  // them on 03-Nov because the sent / back-in-stock pair on 04-Nov counted as later use (owner decision 2026-12-10).
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await enterHo(page);
+  const dayBefore = new Date(back); dayBefore.setDate(dayBefore.getDate() - 1);
+  const label = d => `${String(d.getDate()).padStart(2, '0')} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()}`;
+  const openNew = async () => {
+    await page.goto('stock-transfers/new', { waitUntil: 'load' });
+    const to = page.locator('select[name="to_location_id"]');
+    await to.selectOption({ label: (await to.locator('option:not([value=""])').first().innerText()).trim() });
+  };
+  const send = async (unitId, day, time) => {
+    await openNew();
+    const box = page.locator(`input.pick-unit[value="${unitId}"]`);
+    expect(await box.count(), `cylinder ${unitId} is offered on ${label(day)}`).toBe(1);
+    await box.evaluate(el => { el.closest('tr.collapse')?.classList.add('show'); });
+    await box.check();
+    await page.fill('#transferDate', `${iso(day)}T${time}`);
+    await page.locator('#transferForm button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    expect(await alertText(page), `sent on ${label(day)} ${time}`).toContain('dispatched');
+  };
+  const cancel = async reason => {
+    await page.locator('#cancelTransferBtn').click();
+    await expect(page.locator('#cancelTransferModal')).toBeVisible();
+    await page.fill('#cancelReason', reason);
+    await page.locator('#cancelTransferConfirm').click();
+    await page.waitForLoadState('load');
+    expect(await alertText(page)).toContain('cancelled');
+  };
+
+  // A cylinder free on the day before: it has no movement after that day.
+  await setSystemDate(page, dayBefore);
+  await openNew();
+  const first = page.locator('input.pick-unit').first();
+  expect(await first.count(), 'a cylinder at the Head Office free on the day before').toBe(1);
+  const unitId = await first.getAttribute('value');
+
+  // Send it on the back date and cancel with the default date (= its dispatch time).
+  await setSystemDate(page, back);
+  await send(unitId, back, '12:00');
+  await cancel('TB-04 date wrong');
+
+  // On the day before it is still offered and can be sent.
+  await setSystemDate(page, dayBefore);
+  await send(unitId, dayBefore, '12:00');
+  await cancel('TB-04 cleanup');
+
+  // A cancel dated later than the dispatch is not a no-op: the cylinder was away, so it still blocks earlier dates.
+  await setSystemDate(page, null);
+  await send(unitId, new Date(), '00:01');
+  const url = page.url();
+  await page.locator('#cancelTransferBtn').click();
+  await page.locator('#cancelDate').fill(`${iso(new Date())}T00:02`);
+  await page.fill('#cancelReason', 'TB-04 back later');
+  await page.locator('#cancelTransferConfirm').click();
+  await page.waitForLoadState('load');
+  expect(await alertText(page)).toContain('cancelled');
+  await setSystemDate(page, back);
+  await openNew();
+  await expect(page.locator(`input.pick-unit[value="${unitId}"]`), 'not offered before a real absence').toHaveCount(0);
+  await setSystemDate(page, null);
+  expect(url).toContain('stock-transfers/');
+});
+
 test('TB-02 receiving branch on a date before the dispatch: clear message, Confirm Receipt disabled', async ({ page }) => {
   test.setTimeout(300_000);
   page.on('dialog', d => d.accept());
