@@ -260,6 +260,8 @@ class PurchaseService{
  public function canVoidPurchase(int $userId,int $locationId): bool
  {
   if($userId<=0 || $locationId<=0) return false;
+  // Admins may always void, in every branch they can enter (owner decision 2026-12-10).
+  if(BranchContext::isAdmin($userId,$locationId)) return true;
 
   try{
    $settings=$this->db->table('shop_settings')

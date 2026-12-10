@@ -157,6 +157,12 @@ class BranchContext
         return (int) (self::branchesFor($userId)[$locationId]['role_id'] ?? 0);
     }
 
+    /** True when the user holds the Admin role at this branch. */
+    public static function isAdmin(int $userId, int $locationId): bool
+    {
+        return (self::branchesFor($userId)[$locationId]['role_code'] ?? '') === 'ADMIN';
+    }
+
     /** Ids of every branch the signed-in user may enter. */
     public static function accessibleIds(): array
     {
