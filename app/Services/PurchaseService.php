@@ -327,6 +327,20 @@ class PurchaseService{
   }
  }
 
+ /**
+  * SQL condition: movement $m does not belong to a voided sale or voided gas decanting. Those documents keep
+  * their movements plus the reversing ones, which add up to nothing, and their void gives the cost back to the
+  * layers it came from, so they must not count as use of a purchased cylinder.
+  * Cancelled transfers still count: a cancel returns the cost as a new layer, not to the purchase.
+  */
+ protected function notReversedSql(string $m): string
+ {
+  return "NOT ({$m}.source_type IN ('sale','security_deposit','cylinder_return','sale_void')"
+    ." AND EXISTS (SELECT 1 FROM sales pv_s WHERE pv_s.id={$m}.source_id AND pv_s.status='voided'))"
+    ." AND NOT ({$m}.source_type IN ('gas_decant','gas_decant_void')"
+    ." AND EXISTS (SELECT 1 FROM gas_decants pv_g WHERE pv_g.id={$m}.source_id AND pv_g.status='voided'))";
+ }
+
  public function void(int $purchaseId,int $userId,int $locationId,string $reason): string
  {
   if(!$this->canVoidPurchase($userId,$locationId)){
@@ -374,7 +388,8 @@ class PurchaseService{
     // Any later movement (sale, transfer, adjustment) blocks the void below.
     $unit=$this->db->query('SELECT * FROM cylinder_units WHERE id=? FOR UPDATE',[$unitId])->getRowArray();
     if(!$unit) throw new RuntimeException('Refilled physical cylinder '.$unitId.' could not be found.');
-    $later=(int)$this->db->table('inventory_movements')->where('cylinder_unit_id',$unitId)->where('id >',$lastMovementId)->countAllResults();
+    $later=(int)$this->db->table('inventory_movements')->where('cylinder_unit_id',$unitId)->where('id >',$lastMovementId)
+     ->where($this->notReversedSql($this->db->prefixTable('inventory_movements')),null,false)->countAllResults();
     if($later>0 || $unit['status']!=='filled'){
      throw new RuntimeException('Purchase '.$purchase['purchase_no'].' cannot be voided because refilled cylinder '.$unit['unit_code'].' has already been used in another stock transaction.');
     }
@@ -401,19 +416,22 @@ class PurchaseService{
       ->where('source_type !=','purchase')
       ->orWhere('source_id !=',$purchaseId)
      ->groupEnd()
+     ->where($this->notReversedSql($this->db->prefixTable('inventory_movements')),null,false)
      ->countAllResults();
     if($laterMovement>0){
      throw new RuntimeException('Purchase '.$purchase['purchase_no'].' cannot be voided because physical cylinder '.$unit['unit_code'].' has already been used in another stock transaction.');
     }
 
+    // Custody rows of a voided issue are marked voided: the customer never kept the cylinder.
     $custodyCount=(int)$this->db->table('cylinder_custody')
-     ->where('cylinder_unit_id',$unitId)->countAllResults();
+     ->where('cylinder_unit_id',$unitId)->where('status !=','voided')->countAllResults();
     if($custodyCount>0){
      throw new RuntimeException('Purchase '.$purchase['purchase_no'].' cannot be voided because physical cylinder '.$unit['unit_code'].' has already entered customer custody.');
     }
 
-    $saleReferenceCount=(int)$this->db->table('sale_items')
-     ->where('customer_cylinder_unit_id',$unitId)->countAllResults();
+    $saleReferenceCount=(int)$this->db->table('sale_items si')
+     ->join('sales sl','sl.id=si.sale_id')
+     ->where('si.customer_cylinder_unit_id',$unitId)->where('sl.status !=','voided')->countAllResults();
     if($saleReferenceCount>0){
      throw new RuntimeException('Purchase '.$purchase['purchase_no'].' cannot be voided because physical cylinder '.$unit['unit_code'].' is already referenced by a sale.');
     }
