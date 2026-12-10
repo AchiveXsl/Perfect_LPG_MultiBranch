@@ -117,7 +117,7 @@ $displayStockTab = $stockTab !== '' ? $stockTab : 'filled';
                 <div class="col-sm-2 col-md-2">
                     <button class="btn btn-primary w-100"><i class="bi bi-funnel me-1"></i>Apply Filter</button>
                 </div>
-                <?php if (empty($range['isToday'])): ?>
+                <?php if (empty($range['isDefault'])): ?>
                 <div class="col-sm-3 col-md-auto">
                     <a href="<?= site_url('dashboard') ?>" class="btn btn-outline-secondary w-100" id="dashboardClearFilter"><i class="bi bi-x-circle me-1"></i>Clear Filter</a>
                 </div>
@@ -345,7 +345,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <h3 class="mb-1">LPG Operations Dashboard</h3>
                 <div class="small opacity-75">Click any summary card to drill into the underlying cylinders, customers, payments or cash movements.</div>
             </div>
-            <div class="dashboard-period-pill"><i class="bi bi-calendar3 me-1"></i><?= esc($range['label']) ?><?php if (empty($range['isToday'])): ?> <a href="<?= site_url('dashboard') ?>" class="text-white ms-1" title="Clear filter and show today" style="text-decoration:none"><i class="bi bi-x-circle-fill"></i></a><?php endif; ?></div>
+            <div class="dashboard-period-pill"><i class="bi bi-calendar3 me-1"></i><?= esc($range['label']) ?><?php if (empty($range['isDefault'])): ?> <a href="<?= site_url('dashboard') ?>" class="text-white ms-1" title="Clear filter and show this month" style="text-decoration:none"><i class="bi bi-x-circle-fill"></i></a><?php endif; ?></div>
         </div>
 
         <div class="row g-2 dashboard-summary-grid">

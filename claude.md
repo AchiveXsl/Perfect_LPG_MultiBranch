@@ -278,6 +278,9 @@ Configuration -> Database Backup -> Refresh tab -> **Refresh This Branch** (Admi
 - Counter Cash History has Export Excel (.csv) and Export PDF in a Dr/Cr ledger: Sr., Date, Details, Dr. (IN), Cr. (OUT), Balance (DR / CR). The first row is the Opening Balance = net cash before the From date (`CashService::balanceBefore`), the last row is the Total. All rows are exported, not only the visible page.
 - Closing a session posts no cash OUT, so a later session's Opening Float is cash carried over: it is listed with blank Dr/Cr and not added. Only the first session of each counter adds its float (`CashService::IN_BALANCE_SQL`).
 
+## Dashboard period (owner decision 2026-12-10)
+- The Dashboard opens on the 1st of the System Date's month up to the System Date (`Dashboard::dateRange()`, `isDefault`). Cards, charts and the profit drill-down use the same range. Clear Filter returns to this default and shows only when another period is selected.
+
 ## Back-dated customer receipts (owner decision 2026-11-26)
 - Customer Receipts has a Receive Date (default today, never in the future), stored in `customer_receipts.receipt_at` and printed on the receipt.
 - A date before today needs a reason (`backdate_reason`, migration 052). No special permission is required.
