@@ -127,7 +127,7 @@ class InventoryService{
   $units=$this->db->query(
    // Only cylinders with no stock movement after the purchase time; a back-dated purchase ignores the time (TimelineGuard::cutoff).
    "SELECT id FROM cylinder_units WHERE location_id=? AND cylinder_type_id=? AND status='empty'
-      AND NOT EXISTS (SELECT 1 FROM inventory_movements m WHERE m.cylinder_unit_id=cylinder_units.id AND m.movement_at>?)
+      AND NOT EXISTS (SELECT 1 FROM inventory_movements m WHERE m.cylinder_unit_id=cylinder_units.id AND m.movement_at>?".\App\Services\TimelineGuard::notNoOpSql('m').")
       AND NOT EXISTS (SELECT 1 FROM inventory_opening_balances o WHERE cylinder_units.source_type='opening' AND o.id=cylinder_units.source_id AND o.inventory_date>?)
     ORDER BY id LIMIT ".$qtyInt." FOR UPDATE",
    [$locationId,$typeId,\App\Services\TimelineGuard::cutoff($at),substr($at,0,10)]
