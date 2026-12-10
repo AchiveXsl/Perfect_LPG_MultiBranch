@@ -74,6 +74,7 @@ The branch default transaction type is stored in `shop_settings.default_transact
 - Security deposit is a liability/hold, not sales revenue. The gas charged on an issue IS sales revenue: Dashboard and Reports use `SalesService::revenueSaleCondition()` (Gas Sale, Cylinder Sale, Security Deposit with total_amount > 0; never Cylinder Return), and payment-mode totals count only `payment_type = 'sale'`.
 - Cylinder return requires the customer's custody cylinder and refunds the applicable deposit.
 - Repeated custody cycles are supported.
+- Admins have every void right in every branch (owner decision 2026-12-10). Purchase and supplier payment voids (`PurchaseService::canVoidPurchase()`) need neither the Shop Settings switch nor the user list for an Admin (`BranchContext::isAdmin()`). Other users still need both.
 - Every sale type can be voided (owner decision 2026-11-23) by users with POS_VOID (Admin by default), with a reason, in the branch where it was posted. A void reverses everything it posted: stock movements and physical cylinders, custody, deposit ledger (opposite hold/refund entries), counter cash, OS settlements, cost layers; customer OS follows from VOID. A custody refill (gas sale into a customer cylinder) also takes the added gas back off that cylinder. A void is refused only while a later transaction depends on the same cylinder (returned, refilled, sold, transferred or adjusted afterwards): void that later transaction first. Code: `SalesService::void()` and `reverseCustodySale()`.
 
 ### Customer OS / payments / credit

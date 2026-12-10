@@ -277,7 +277,7 @@
                                 </option>
                             <?php endforeach; ?>
                         </select>
-                        <div class="form-text">Explicit user assignment. Having a role such as ADMIN or MANAGER does not automatically grant Purchase Void access.</div>
+                        <div class="form-text">Admins can always void purchases. Other users, including managers, need to be selected here.</div>
                     </div>
                     <div class="col-12">
                         <div class="alert alert-warning mb-0">

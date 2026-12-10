@@ -41,6 +41,7 @@ return [
     'Default POS Transaction Type' => 'ڈیفالٹ POS ٹرانزیکشن کی قسم',
     'Enable backup integration setting' => 'بیک اپ انٹیگریشن کی ترتیب فعال کریں',
     'Enable Purchase Void for this branch' => 'اس برانچ کے لیے خریداری منسوخی (Void) فعال کریں',
+    'Admins can always void purchases. Other users, including managers, need to be selected here.' => 'ایڈمن ہمیشہ خریداری void کر سکتے ہیں۔ مینیجر سمیت دیگر صارفین کو یہاں منتخب کرنا ضروری ہے۔',
     'Explicit user assignment. Having a role such as ADMIN or MANAGER does not automatically grant Purchase Void access.' => 'واضح صارف تفویض۔ ADMIN یا MANAGER جیسا کردار ہونے سے خودکار طور پر خریداری منسوخی (Purchase Void) کی رسائی نہیں ملتی۔',
     'Font Style' => 'فونٹ کا انداز',
     'Gas / Cylinder Sale First' => 'پہلے گیس / سلنڈر فروخت',
