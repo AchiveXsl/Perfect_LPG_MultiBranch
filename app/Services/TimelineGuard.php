@@ -72,15 +72,23 @@ class TimelineGuard
      * Together they change nothing, so they must not count as later use of the cylinder: otherwise a
      * cancelled transfer would block the cylinder on every earlier date. A cancel dated later than the
      * dispatch is not a pair (the cylinder really was away in between) and still counts.
+     * The same holds for a sale voided back to its own time (owner decision 2026-12-11, SalesService::voidStockAt):
+     * its sale / security_deposit / cylinder_return movement and the opposite sale_void movement of the same
+     * sale, cylinder and inventory type at the same time are a pair. A void dated later still counts.
      * Used only where the system decides whether a cylinder is free on a date; stock balances, reports and
      * void checks read every movement as before (the pair sums to zero there).
      */
     public static function notNoOpSql(string $m): string
     {
-        return " AND NOT ({$m}.source_type IN ('transfer_out','transfer_back') AND EXISTS (SELECT 1 FROM inventory_movements tg_p"
+        return " AND NOT ({$m}.source_type IN ('transfer_out','transfer_back','sale','security_deposit','cylinder_return','sale_void')"
+            . " AND EXISTS (SELECT 1 FROM inventory_movements tg_p"
             . " WHERE tg_p.cylinder_unit_id = {$m}.cylinder_unit_id AND tg_p.source_id = {$m}.source_id"
-            . " AND tg_p.source_type = IF({$m}.source_type = 'transfer_out', 'transfer_back', 'transfer_out')"
-            . " AND tg_p.inventory_type = {$m}.inventory_type AND tg_p.movement_at = {$m}.movement_at))";
+            . " AND tg_p.inventory_type = {$m}.inventory_type AND tg_p.movement_at = {$m}.movement_at"
+            . " AND CASE {$m}.source_type"
+            . " WHEN 'transfer_out' THEN tg_p.source_type = 'transfer_back'"
+            . " WHEN 'transfer_back' THEN tg_p.source_type = 'transfer_out'"
+            . " WHEN 'sale_void' THEN tg_p.source_type IN ('sale','security_deposit','cylinder_return') AND tg_p.direction <> {$m}.direction"
+            . " ELSE tg_p.source_type = 'sale_void' AND tg_p.direction <> {$m}.direction END))";
     }
 
     /** @param string $doing what is being posted, e.g. "this sale" */

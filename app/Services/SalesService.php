@@ -1285,6 +1285,7 @@ class SalesService
                 $movements=$this->db->table('inventory_movements')->where('source_type','sale')->where('source_id',$saleId)->get()->getResultArray();
             }
             $this->acquireInventoryLocks($locationId,$movements);
+            $voidAt=$this->voidStockAt($sale,$movements);
 
             // A single physical filled-cylinder sale/refill can have two OUT movements:
             // gas_kg and filled_cylinder. Restore the physical cylinder only once.
@@ -1302,7 +1303,7 @@ class SalesService
                 $reverse=$m['direction']==='in'?'out':'in';
                 $this->db->table('inventory_movements')->insert([
                     'location_id'=>$m['location_id'],'inventory_type'=>$m['inventory_type'],'cylinder_type_id'=>$m['cylinder_type_id'],
-                    'quantity'=>$m['quantity'],'direction'=>$reverse,'movement_at'=>\App\Services\BranchContext::now(),
+                    'quantity'=>$m['quantity'],'direction'=>$reverse,'movement_at'=>$voidAt,
                     'source_type'=>'sale_void','source_id'=>$saleId,'source_line_id'=>$m['source_line_id']??null,
                     'cylinder_unit_id'=>$m['cylinder_unit_id']??null,'created_by'=>$userId,
                     'notes'=>'Reversal of sale '.$sale['sale_no']
@@ -1337,7 +1338,7 @@ class SalesService
             foreach($cashRows as $cash){
                 $this->db->table('cash_transactions')->insert([
                     'cash_session_id'=>$cash['cash_session_id'],'transaction_type'=>'sale_cash','direction'=>'out',
-                    'amount'=>$cash['amount'],'transaction_at'=>\App\Services\BranchContext::now(),'reference_type'=>'sale_void',
+                    'amount'=>$cash['amount'],'transaction_at'=>$cash['transaction_at'],'reference_type'=>'sale_void',
                     'reference_id'=>$saleId,'created_by'=>$userId,'notes'=>'Cash reversal of sale '.$sale['sale_no']
                 ]);
             }
@@ -1374,7 +1375,7 @@ class SalesService
                             'transaction_type'=>'customer_receipt',
                             'direction'=>'out',
                             'amount'=>$receiptCash['amount'],
-                            'transaction_at'=>\App\Services\BranchContext::now(),
+                            'transaction_at'=>$receiptCash['transaction_at'],
                             'reference_type'=>'sale_void',
                             'reference_id'=>$saleId,
                             'created_by'=>$userId,
@@ -1399,6 +1400,31 @@ class SalesService
     }
 
     /**
+     * Date of the stock reversal of a voided sale (owner decision 2026-12-11). A void means the sale never
+     * happened, so its stock comes back at the sale's own time and its cylinders are free again on that date
+     * (the sale and its void then form a no-op pair, TimelineGuard::notNoOpSql). The cash, deposit and
+     * receipt reversals always take the time of the entry they reverse.
+     * When a cylinder of the sale already moved after the sale (TimelineGuard::cutoff rule), stock put back at
+     * the sale time would break that later history, so the reversal is dated now (System Date + clock), never
+     * before the sale: the behaviour before this change.
+     */
+    protected function voidStockAt(array $sale,array $movements): string
+    {
+        $saleAt=(string)$sale['transaction_at'];
+        $units=array_values(array_unique(array_filter(array_map(static fn($m)=>(int)($m['cylinder_unit_id']??0),$movements))));
+        if(!$units) return $saleAt;
+        $later=$this->db->query(
+            "SELECT m.id FROM inventory_movements m WHERE m.cylinder_unit_id IN (".implode(',',$units).") AND m.movement_at > ?"
+            ." AND NOT (m.source_type IN ('sale','security_deposit','cylinder_return','sale_void') AND m.source_id = ?)"
+            .\App\Services\TimelineGuard::notNoOpSql('m')." LIMIT 1",
+            [\App\Services\TimelineGuard::cutoff($saleAt),(int)$sale['id']]
+        )->getRowArray();
+        if(!$later) return $saleAt;
+        $now=\App\Services\BranchContext::now();
+        return $now>$saleAt?$now:$saleAt;
+    }
+
+    /**
      * Reverse a Security Deposit or Cylinder Return, as long as nothing has happened to its cylinders since.
      *
      * Security Deposit: issued cylinders come back into stock in the state they left (filled/empty, gas KG), their
@@ -1413,11 +1439,11 @@ class SalesService
         $saleId=(int)$sale['id'];
         $customerId=(int)$sale['customer_id'];
         $no=(string)$sale['sale_no'];
-        $now=\App\Services\BranchContext::now();
         $this->db->query('SELECT id FROM customers WHERE id=? FOR UPDATE',[$customerId]);
 
         $movements=$this->db->table('inventory_movements')->where('source_id',$saleId)
             ->whereIn('source_type',['security_deposit','cylinder_return'])->orderBy('id')->get()->getResultArray();
+        $voidAt=$this->voidStockAt($sale,$movements);
         $lastMovement=[];
         foreach($movements as $m){ if($m['cylinder_unit_id']) $lastMovement[(int)$m['cylinder_unit_id']]=(int)$m['id']; }
 
@@ -1467,7 +1493,7 @@ class SalesService
         foreach($movements as $m){
             $this->db->table('inventory_movements')->insert([
                 'location_id'=>$m['location_id'],'inventory_type'=>$m['inventory_type'],'cylinder_type_id'=>$m['cylinder_type_id'],
-                'quantity'=>$m['quantity'],'direction'=>$m['direction']==='in'?'out':'in','movement_at'=>$now,
+                'quantity'=>$m['quantity'],'direction'=>$m['direction']==='in'?'out':'in','movement_at'=>$voidAt,
                 'source_type'=>'sale_void','source_id'=>$saleId,'source_line_id'=>$m['source_line_id']??null,
                 'cylinder_unit_id'=>$m['cylinder_unit_id']??null,'created_by'=>$userId,'notes'=>'Reversal of '.$no,
             ]);
@@ -1490,7 +1516,7 @@ class SalesService
         foreach($this->db->table('customer_security_deposits')->where('sale_id',$saleId)->get()->getResultArray() as $d){
             $this->db->table('customer_security_deposits')->insert([
                 'location_id'=>$d['location_id'],'customer_id'=>$d['customer_id'],'entry_type'=>$d['entry_type']==='hold'?'refund':'hold',
-                'amount'=>$d['amount'],'sale_id'=>$saleId,'custody_id'=>$d['custody_id'],'transaction_at'=>$now,'created_by'=>$userId,
+                'amount'=>$d['amount'],'sale_id'=>$saleId,'custody_id'=>$d['custody_id'],'transaction_at'=>$d['transaction_at'],'created_by'=>$userId,
                 'notes'=>'Reversal of '.$no,
             ]);
         }
@@ -1501,7 +1527,7 @@ class SalesService
         foreach($this->db->table('cash_transactions')->where(['reference_type'=>'sale','reference_id'=>$saleId])->get()->getResultArray() as $cash){
             $this->db->table('cash_transactions')->insert([
                 'cash_session_id'=>$cash['cash_session_id'],'transaction_type'=>$cash['transaction_type'],'direction'=>$cash['direction']==='in'?'out':'in',
-                'amount'=>$cash['amount'],'transaction_at'=>$now,'reference_type'=>'sale_void','reference_id'=>$saleId,'created_by'=>$userId,
+                'amount'=>$cash['amount'],'transaction_at'=>$cash['transaction_at'],'reference_type'=>'sale_void','reference_id'=>$saleId,'created_by'=>$userId,
                 'notes'=>'Cash reversal of '.$no,
             ]);
         }
