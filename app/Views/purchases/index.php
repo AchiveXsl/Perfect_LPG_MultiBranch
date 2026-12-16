@@ -278,11 +278,16 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <i class="bi bi-search me-1"></i>Search History
                             </button>
                         </div>
+                        <div class="col-md-12 col-lg-3 d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-success" id="purchaseHistoryExport">Export CSV</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" id="purchaseHistoryExportPdf" title="Opens the print dialog. Choose Save as PDF as the destination.">Export PDF</button>
+                            <button type="button" class="btn btn-sm btn-success" id="purchaseHistoryShareWa" title="Share the list as an image on WhatsApp"><i class="bi bi-whatsapp me-1"></i>WhatsApp</button>
+                        </div>
                     </form>
 
                     <?php if (!empty($purchaseHistory)): ?>
                         <div class="table-responsive">
-                            <table class="table table-hover history-table mb-0">
+                            <table class="table table-hover history-table mb-0" id="purchaseHistoryTable">
                                 <thead class="border-bottom">
                                     <tr>
                                         <th>Date</th>
@@ -305,7 +310,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                         $status = (string) ($purchase['status'] ?? 'posted');
                                         $statusClass = $status === 'posted' ? 'bg-success' : 'bg-danger';
                                         ?>
-                                        <tr>
+                                        <tr class="purchase-history-row">
                                             <td><?= esc(date('d-M-Y h:i A', strtotime($purchase['transaction_at']))) ?></td>
                                             <td class="fw-semibold"><?= esc($purchase['purchase_no']) ?></td>
                                             <td><?= esc($purchase['supplier_name']) ?></td>
@@ -844,4 +849,94 @@ document.querySelectorAll('.purchase-rate-form').forEach(form => form.addEventLi
 }));
 </script>
 
+<script>
+// Purchase History export (same layout as Sale History): the rows on screen for the selected dates.
+(function () {
+    const heads = ['Date', 'Purchase No.', 'Supplier', 'Plant', 'Subtotal', 'Discount', 'Total', 'Paid', 'Current Credit', 'Status'];
+    const num = new Set([4, 5, 6, 7, 8]);
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const range = () => {
+        const f = document.querySelector('#purchase-history input[name="from_date"], input[name="from_date"]');
+        const t = document.querySelector('#purchase-history input[name="to_date"], input[name="to_date"]');
+        return [(f && f.value) || 'all', (t && t.value) || 'all'];
+    };
+    const rows = () => [...document.querySelectorAll('#purchaseHistoryTable tr.purchase-history-row')]
+        .map(r => [...r.querySelectorAll('td')].slice(0, heads.length).map(td => td.innerText.replace(/\s+/g, ' ').trim()));
+    function exportCsv() {
+        const data = rows();
+        if (!data.length) { alert('There are no purchases to export for the selected dates.'); return; }
+        const [from, to] = range();
+        const csv = [heads, ...data].map(r => r.map(csvCell).join(',')).join('\r\n');
+        const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], {type: 'text/csv;charset=utf-8;'}));
+        const a = document.createElement('a');
+        a.href = url; a.download = 'purchase-history-' + from + '-to-' + to + '.csv';
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+    function exportPdf() {
+        const data = rows();
+        if (!data.length) { alert('There are no purchases to export for the selected dates.'); return; }
+        const [from, to] = range();
+        const body = data.map(r => '<tr>' + r.map((v, i) => '<td' + (num.has(i) ? ' class="n"' : '') + '>' + esc(v) + '</td>').join('') + '</tr>').join('');
+        const title = 'Purchase History ' + from + ' to ' + to;
+        const w = window.open('', '_blank');
+        if (!w) { alert('Allow pop-ups for this site to export the PDF.'); return; }
+        w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;font-size:10px;color:#111}h2{margin:0 0 2px;font-size:15px}.sub{margin:0 0 8px;color:#555}table{width:100%;border-collapse:collapse}th,td{border:1px solid #cfd6dd;padding:4px 5px;text-align:left;vertical-align:top}th{background:#eef2f6;font-weight:700}td.n,th.n{text-align:right;white-space:nowrap}</style></head><body><h2>Purchase History</h2><p class="sub">' + esc(from + ' to ' + to) + ' · ' + data.length + ' purchase(s)</p><table><thead><tr>' + heads.map((h, i) => '<th' + (num.has(i) ? ' class="n"' : '') + '>' + h + '</th>').join('') + '</tr></thead><tbody>' + body + '</tbody></table></body></html>');
+        w.document.close(); w.focus(); setTimeout(() => w.print(), 250);
+    }
+    // WhatsApp: the same table as the PDF, as a PNG image (html2canvas, served locally).
+    const html2canvasUrl = <?= json_encode(base_url('lib/cdnjs/') . 'html2canvas/1.4.1/html2canvas.min.js') ?>;
+    const amount = v => Number(String(v).replace(/[^0-9.-]/g, '')) || 0;
+    const money = n => 'Rs. ' + n.toLocaleString('en-PK', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    function loadHtml2canvas() {
+        if (window.html2canvas) return Promise.resolve();
+        return new Promise((ok, fail) => {
+            const sc = document.createElement('script');
+            sc.src = html2canvasUrl; sc.onload = ok; sc.onerror = () => fail(new Error('Could not load the image tool.'));
+            document.head.appendChild(sc);
+        });
+    }
+    async function shareWhatsApp() {
+        const data = rows();
+        if (!data.length) { alert('There are no purchases to share for the selected dates.'); return; }
+        const [from, to] = range();
+        const total = data.reduce((t, r) => t + amount(r[6]), 0), paid = data.reduce((t, r) => t + amount(r[7]), 0), credit = data.reduce((t, r) => t + amount(r[8]), 0);
+        const summary = 'Purchase History ' + from + ' to ' + to + ': ' + data.length + ' purchase(s), Total ' + money(total) + ', Paid ' + money(paid) + ', Credit ' + money(credit);
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:-10000px;top:0;width:1100px;background:#fff;padding:16px;font-family:Arial,sans-serif;font-size:12px;color:#111';
+        box.innerHTML = '<style>.pw table{width:100%;border-collapse:collapse}.pw th,.pw td{border:1px solid #cfd6dd;padding:5px 6px;text-align:left}.pw th{background:#eef2f6}.pw .n{text-align:right;white-space:nowrap}</style>'
+            + '<div class="pw"><div style="font-size:16px;font-weight:700">Purchase History</div><div style="color:#555;margin:2px 0 8px">' + esc(from + ' to ' + to) + ' · ' + data.length + ' purchase(s) · Total ' + esc(money(total)) + ' · Paid ' + esc(money(paid)) + ' · Credit ' + esc(money(credit)) + '</div>'
+            + '<table><thead><tr>' + heads.map((h, i) => '<th' + (num.has(i) ? ' class="n"' : '') + '>' + h + '</th>').join('') + '</tr></thead><tbody>'
+            + data.map(r => '<tr>' + r.map((v, i) => '<td' + (num.has(i) ? ' class="n"' : '') + '>' + esc(v) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+        document.body.appendChild(box);
+        const btn = document.getElementById('purchaseHistoryShareWa'); btn.disabled = true;
+        try {
+            await loadHtml2canvas();
+            const canvas = await window.html2canvas(box, {scale: 2, backgroundColor: '#ffffff'});
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+            if (!blob) throw new Error('Could not create the image.');
+            const fname = 'purchase-history-' + from + '-to-' + to + '.png';
+            const file = new File([blob], fname, {type: 'image/png'});
+            if (navigator.canShare && navigator.canShare({files: [file]})) {
+                await navigator.share({files: [file], title: 'Purchase History', text: summary}).catch(() => {});
+                return;
+            }
+            window.open('https://wa.me/?text=' + encodeURIComponent(summary), '_blank');
+            const download = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); };
+            if (navigator.clipboard && window.ClipboardItem) {
+                navigator.clipboard.write([new ClipboardItem({'image/png': blob})])
+                    .then(() => alert('The purchase list image is copied. In the WhatsApp chat, press Ctrl+V to paste it, then Send.'))
+                    .catch(() => { download(); alert('The image was saved as ' + fname + '. Attach it in the WhatsApp chat.'); });
+            } else { download(); alert('The image was saved as ' + fname + '. Attach it in the WhatsApp chat.'); }
+        } catch (e) {
+            alert(e.message || 'Could not create the image.');
+        } finally {
+            box.remove(); btn.disabled = false;
+        }
+    }
+    document.getElementById('purchaseHistoryShareWa')?.addEventListener('click', shareWhatsApp);
+    document.getElementById('purchaseHistoryExport')?.addEventListener('click', exportCsv);
+    document.getElementById('purchaseHistoryExportPdf')?.addEventListener('click', exportPdf);
+})();
+</script>
 <?= $this->endSection() ?>
