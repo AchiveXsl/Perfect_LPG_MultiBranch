@@ -69,6 +69,8 @@ class Purchases extends Controller
         if ($activeTab === 'history') {
             $history = $db->table('purchases p')
                 ->select('p.id, p.purchase_no, p.transaction_at, p.subtotal, p.discount_amount, p.total_amount, p.credit_amount, p.status, p.voided_at, p.void_reason, p.notes, p.backdate_reason, s.name AS supplier_name, sp.name AS plant_name, vu.full_name AS voided_by_name, COALESCE(SUM(pp.amount), 0) AS amount_paid')
+                // Quantity column: cylinders received (filled, empty, refill lines) and gas bought by KG.
+                ->select("(SELECT COALESCE(SUM(qi.quantity),0) FROM purchase_items qi WHERE qi.purchase_id = p.id AND qi.line_type <> 'gas_kg') AS cylinder_qty, (SELECT COALESCE(SUM(qi.quantity),0) FROM purchase_items qi WHERE qi.purchase_id = p.id AND qi.line_type = 'gas_kg') AS gas_qty", false)
                 ->join('suppliers s', 's.id = p.supplier_id')
                 ->join('supplier_plants sp', 'sp.id = p.plant_id', 'left')
                 ->join('users vu', 'vu.id = p.voided_by', 'left')
