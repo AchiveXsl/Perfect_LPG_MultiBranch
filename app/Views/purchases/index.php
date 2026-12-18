@@ -294,6 +294,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                         <th>Purchase No.</th>
                                         <th>Supplier</th>
                                         <th>Plant</th>
+                                        <th class="text-end">Quantity</th>
                                         <th class="text-end">Subtotal</th>
                                         <th class="text-end">Discount</th>
                                         <th class="text-end">Total</th>
@@ -315,6 +316,12 @@ document.addEventListener('DOMContentLoaded', function () {
                                             <td class="fw-semibold"><?= esc($purchase['purchase_no']) ?></td>
                                             <td><?= esc($purchase['supplier_name']) ?></td>
                                             <td><?= esc($purchase['plant_name'] ?? '—') ?></td>
+                                            <td class="text-end text-nowrap"><?php
+                                                $qtyParts = [];
+                                                if ((float) ($purchase['cylinder_qty'] ?? 0) > 0) $qtyParts[] = number_format((float) $purchase['cylinder_qty'], 0) . ' cyl';
+                                                if ((float) ($purchase['gas_qty'] ?? 0) > 0) $qtyParts[] = rtrim(rtrim(number_format((float) $purchase['gas_qty'], 3), '0'), '.') . ' KG';
+                                                echo esc($qtyParts ? implode(' + ', $qtyParts) : '—');
+                                            ?></td>
                                             <td class="text-end">Rs. <?= number_format((float) $purchase['subtotal'], 2) ?></td>
                                             <td class="text-end">Rs. <?= number_format((float) $purchase['discount_amount'], 2) ?></td>
                                             <td class="text-end fw-semibold">Rs. <?= number_format((float) $purchase['total_amount'], 2) ?></td>
@@ -852,8 +859,8 @@ document.querySelectorAll('.purchase-rate-form').forEach(form => form.addEventLi
 <script>
 // Purchase History export (same layout as Sale History): the rows on screen for the selected dates.
 (function () {
-    const heads = ['Date', 'Purchase No.', 'Supplier', 'Plant', 'Subtotal', 'Discount', 'Total', 'Paid', 'Current Credit', 'Status'];
-    const num = new Set([4, 5, 6, 7, 8]);
+    const heads = ['Date', 'Purchase No.', 'Supplier', 'Plant', 'Quantity', 'Subtotal', 'Discount', 'Total', 'Paid', 'Current Credit', 'Status'];
+    const num = new Set([4, 5, 6, 7, 8, 9]);
     const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
     const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
     const range = () => {
@@ -900,7 +907,7 @@ document.querySelectorAll('.purchase-rate-form').forEach(form => form.addEventLi
         const data = rows();
         if (!data.length) { alert('There are no purchases to share for the selected dates.'); return; }
         const [from, to] = range();
-        const total = data.reduce((t, r) => t + amount(r[6]), 0), paid = data.reduce((t, r) => t + amount(r[7]), 0), credit = data.reduce((t, r) => t + amount(r[8]), 0);
+        const total = data.reduce((t, r) => t + amount(r[7]), 0), paid = data.reduce((t, r) => t + amount(r[8]), 0), credit = data.reduce((t, r) => t + amount(r[9]), 0);
         const summary = 'Purchase History ' + from + ' to ' + to + ': ' + data.length + ' purchase(s), Total ' + money(total) + ', Paid ' + money(paid) + ', Credit ' + money(credit);
         const box = document.createElement('div');
         box.style.cssText = 'position:fixed;left:-10000px;top:0;width:1100px;background:#fff;padding:16px;font-family:Arial,sans-serif;font-size:12px;color:#111';
