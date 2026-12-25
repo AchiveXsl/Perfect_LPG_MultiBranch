@@ -312,9 +312,12 @@ class GasDecantService
             $ids = array_values(array_unique(array_merge(array_map('intval', array_column($sources, 'source_unit_id')), array_map('intval', array_column($items, 'target_unit_id')))));
             sort($ids);
             $in = implode(',', array_fill(0, count($ids), '?'));
+            // A voided sale or voided decanting (with its reversal) cancels out, so it is not later use (same rule as PurchaseService::notReversedSql).
             $later = $this->db->query(
                 "SELECT m.movement_at, m.source_type, u.unit_code FROM inventory_movements m JOIN cylinder_units u ON u.id = m.cylinder_unit_id
                  WHERE m.cylinder_unit_id IN ($in) AND NOT (m.source_type = ? AND m.source_id = ?) AND (m.id > ? OR m.movement_at > ?)
+                   AND NOT (m.source_type IN ('sale','security_deposit','cylinder_return','sale_void') AND EXISTS (SELECT 1 FROM sales vs WHERE vs.id = m.source_id AND vs.status = 'voided'))
+                   AND NOT (m.source_type IN ('gas_decant','gas_decant_void') AND EXISTS (SELECT 1 FROM gas_decants vg WHERE vg.id = m.source_id AND vg.status = 'voided'))
                  ORDER BY m.movement_at DESC LIMIT 1",
                 array_merge($ids, [self::SOURCE_TYPE, $decantId, $maxId, $d['created_at']])
             )->getRowArray();
