@@ -254,7 +254,7 @@ Screen: Inventory → Gas Decanting (`/inventory/decant`), permission `GAS_DECAN
 - The Check panel is the server plan (`GET inventory/decant/preview`, JSON); Save posts the same rows and re-checks the locked cylinders.
 - Header `gas_decants` (`total_kg` = KG into targets, `loss_kg`, `status`, void columns; `source_unit_id` = first source), sources `gas_decant_sources`, targets `gas_decant_items`, movements `source_type='gas_decant'`, audit DECANT.
 - Lists and auto pick use cylinders free at the System Date (`TimelineGuard::freeAtSql`).
-- **Void** with a reason: mirrors every movement at its own date (`gas_decant_void`), restores each cylinder's gas and status and the loss cost layers, deletes its wastage log row. Refused while a cylinder involved moved again later, and for old decantings without stock movements.
+- **Void** with a reason: mirrors every movement at its own date (`gas_decant_void`), restores each cylinder's gas and status and the loss cost layers, deletes its wastage log row. Refused while a cylinder involved moved again later, and for old decantings without stock movements. Movements of voided sales and voided decantings (and their reversals) do not count as later use: a Security Deposit entered after the decanting and voided no longer blocks it.
 - No sale, purchase, cash or customer effect. Cylinders in custody, in transit or sold cannot be used.
 
 ## Loans (owner decision 2026-11-24)

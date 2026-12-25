@@ -69,6 +69,19 @@ final class ProjectRulesTest extends CIUnitTestCase
         }
     }
 
+    public function testDecantingVoidIgnoresVoidedSalesAndDecantings(): void
+    {
+        // A sale voided after a decanting (and its reversal) must not block voiding the decanting
+        // ("Cylinder ... was used again ... Void that entry first." for an entry already voided).
+        $source = file_get_contents(APPPATH . 'Services/GasDecantService.php');
+        $start  = strpos($source, 'public function void(');
+        $this->assertNotFalse($start, 'GasDecantService::void() must exist.');
+        $void = substr($source, $start, (int) strpos($source, 'was used again', $start) - $start);
+
+        $this->assertStringContainsString("m.source_type IN ('sale','security_deposit','cylinder_return','sale_void') AND EXISTS (SELECT 1 FROM sales vs WHERE vs.id = m.source_id AND vs.status = 'voided')", $void);
+        $this->assertStringContainsString("m.source_type IN ('gas_decant','gas_decant_void') AND EXISTS (SELECT 1 FROM gas_decants vg WHERE vg.id = m.source_id AND vg.status = 'voided')", $void);
+    }
+
     public function testWelcomeStylesShipWithTheTheme(): void
     {
         $css = file_get_contents(ROOTPATH . 'public/css/lpg-theme.css');
