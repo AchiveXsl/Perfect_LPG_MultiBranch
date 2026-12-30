@@ -82,6 +82,21 @@ final class ProjectRulesTest extends CIUnitTestCase
         $this->assertStringContainsString("m.source_type IN ('gas_decant','gas_decant_void') AND EXISTS (SELECT 1 FROM gas_decants vg WHERE vg.id = m.source_id AND vg.status = 'voided')", $void);
     }
 
+    public function testSaleVoidChecksForOldCashReversalBeforeReversingCustodySales(): void
+    {
+        // The duplicate cash-reversal check must run before reverseCustodySale() writes the void's own
+        // reversal, or a Security Deposit paid in cash can never be voided
+        // ("Cash reversal for this sale already exists.").
+        $source = file_get_contents(APPPATH . 'Services/SalesService.php');
+        $start  = strpos($source, 'public function void(int $saleId');
+        $this->assertNotFalse($start, 'SalesService::void() must exist.');
+        $check   = strpos($source, '$existingReversal=', $start);
+        $reverse = strpos($source, '$this->reverseCustodySale($sale,$userId);', $start);
+        $this->assertNotFalse($check);
+        $this->assertNotFalse($reverse);
+        $this->assertLessThan($reverse, $check, 'Check for an earlier cash reversal before reversing a custody sale.');
+    }
+
     public function testWelcomeStylesShipWithTheTheme(): void
     {
         $css = file_get_contents(ROOTPATH . 'public/css/lpg-theme.css');
