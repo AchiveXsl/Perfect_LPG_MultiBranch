@@ -1277,6 +1277,12 @@ class SalesService
                 }
             }
 
+            // Look for an earlier cash reversal before this void writes any of its own. Checked after the
+            // reversal, it counted the Security Deposit's own gas/cylinder cash reversal just written by
+            // reverseCustodySale() and refused every Security Deposit / Cylinder Return paid in cash.
+            $existingReversal=(int)$this->db->table('cash_transactions')->where('reference_type','sale_void')->where('reference_id',$saleId)->where('transaction_type','sale_cash')->where('direction','out')->countAllResults();
+            if($existingReversal>0) throw new RuntimeException('Cash reversal for this sale already exists.');
+
             if($custodyType){
                 // Security Deposit / Cylinder Return: reverse custody, stock, deposit ledger and cash together.
                 $this->reverseCustodySale($sale,$userId);
@@ -1332,8 +1338,6 @@ class SalesService
             }
             // Custody sales reversed all their cash in reverseCustodySale().
             $cashRows=$custodyType?[]:$this->db->table('cash_transactions')->where('reference_type','sale')->where('reference_id',$saleId)->where('transaction_type','sale_cash')->where('direction','in')->get()->getResultArray();
-            $existingReversal=(int)$this->db->table('cash_transactions')->where('reference_type','sale_void')->where('reference_id',$saleId)->where('transaction_type','sale_cash')->where('direction','out')->countAllResults();
-            if($existingReversal>0) throw new RuntimeException('Cash reversal for this sale already exists.');
             foreach($cashRows as $cash){
                 $this->db->table('cash_transactions')->insert([
                     'cash_session_id'=>$cash['cash_session_id'],'transaction_type'=>'sale_cash','direction'=>'out',
