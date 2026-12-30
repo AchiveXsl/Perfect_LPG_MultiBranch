@@ -60,18 +60,62 @@ async function stockedType(page) {
   return t || null;
 }
 
-async function postWalkinGas(page, typeId, kg, rate, at) {
+function saleForm(token, typeId, kg, rate, at, sourceUnitId = '') {
+  return {
+    csrf_test_name: token, discount_amount: '0', stock_override_confirmed: '0', transaction_type: 'gas_sale', customer_id: '',
+    transaction_at: at, rate_change_reason: 'System Date test',
+    lines_json: JSON.stringify([{ cylinder_type_id: String(typeId), source_cylinder_unit_id: String(sourceUnitId), quantity: String(kg), cylinder_quantity: '0', gas_entry_mode: 'quantity', gas_rate: String(rate), entered_amount: '', customer_cylinder_unit_id: '' }]),
+    payments_json: JSON.stringify([{ payment_type: 'sale', payment_mode: 'cash', amount: (kg * rate).toFixed(2) }]),
+  };
+}
+
+async function postWalkinGas(page, typeId, kg, rate, at, sourceUnitId = '') {
   const token = await csrf(page);
   const res = await page.request.post('sales/save', {
     headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
-    form: {
-      csrf_test_name: token, discount_amount: '0', stock_override_confirmed: '0', transaction_type: 'gas_sale', customer_id: '',
-      transaction_at: at, rate_change_reason: 'System Date test',
-      lines_json: JSON.stringify([{ cylinder_type_id: String(typeId), source_cylinder_unit_id: '', quantity: String(kg), cylinder_quantity: '0', gas_entry_mode: 'quantity', gas_rate: String(rate), entered_amount: '', customer_cylinder_unit_id: '' }]),
-      payments_json: JSON.stringify([{ payment_type: 'sale', payment_mode: 'cash', amount: String(kg * rate) }]),
-    },
+    form: saleForm(token, typeId, kg, rate, at, sourceUnitId),
   });
   return { status: res.status(), json: await res.json().catch(() => ({})), conflict: res.headers()['x-lpg-conflict'] || '' };
+}
+
+/** Filled gas KG of one cylinder type offered on the POS at the current System Date. */
+async function typeKg(page, typeId) {
+  await page.goto('sales', { waitUntil: 'load' });
+  // eslint-disable-next-line no-undef
+  return page.evaluate(id => ((typeof filledUnits === 'object' && filledUnits ? filledUnits[id] : null) || [])
+    .reduce((s, u) => s + Number(u.gas_weight_kg || 0), 0), String(typeId));
+}
+
+/** Voids a sale through the normal form post; returns after the page reloads. */
+async function voidSale(page, id, reason) {
+  await page.goto('sales', { waitUntil: 'load' });
+  const token = await csrf(page);
+  await page.evaluate(({ id, token, reason }) => {
+    const f = document.createElement('form');
+    f.method = 'post'; f.action = 'sales/void/' + id;
+    f.innerHTML = `<input name="csrf_test_name" value="${token}"><input name="void_reason" value="${reason}">`;
+    document.body.appendChild(f); f.submit();
+  }, { id, token, reason });
+  await page.waitForLoadState('load');
+}
+
+/**
+ * Shop Settings -> POS: Individual Cylinder Tracking and "select the source filled cylinder" (needs tracking).
+ * applyTracking(page, null) only reads; with { tracking, source } it saves them. Returns the values before.
+ */
+async function applyTracking(page, want) {
+  await page.goto('shop-settings', { waitUntil: 'load' });
+  await page.click('button[data-bs-target="#pos"]');
+  const tracking = page.locator('#individualCylinderTracking');
+  const source = page.locator('#allowPosSourceCylinderSelection');
+  const was = { tracking: await tracking.isChecked(), source: await source.isChecked() };
+  if (want && (want.tracking !== was.tracking || want.source !== was.source)) {
+    await tracking.setChecked(want.tracking);
+    await source.evaluate((el, v) => { el.disabled = false; el.checked = v; }, want.source && want.tracking);
+    await Promise.all([page.waitForLoadState('load'), page.getByRole('button', { name: 'Save Shop Settings' }).click()]);
+    await expect(page.locator('.alert-success')).toContainText('saved');
+  }
+  return was;
 }
 
 async function closeOpenCash(page) {
@@ -251,38 +295,91 @@ test('SD-06 a back-dated cash sale is dated the System Date and goes into that d
 });
 
 test('SD-07 a posting before a later movement of the same cylinder is blocked with an explained popup', async ({ page }) => {
+  // A cashier who picks the source cylinder by hand on a back date can choose one that a later sale already
+  // used. The server refuses it with the System Date popup. (Until 2026-12-11 this case voided today's sale
+  // from a back date; a void now puts the stock back at the sale's own time, so it no longer conflicts: SD-14.)
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
   await login(page);
   await setSystemDate(page, null);
   await closeOpenCash(page);
   await openCash(page);
   const t = await stockedType(page);
   test.skip(!t, 'No filled stock.');
-  const sale = await postWalkinGas(page, t[0], 1, 300, `${iso(today)}T${pad(today.getHours())}:${pad(today.getMinutes())}`);
-  expect(sale.json.success, JSON.stringify(sale.json)).toBeTruthy();
+  // eslint-disable-next-line no-undef
+  const unit = await page.evaluate(id => (filledUnits[id] || []).find(u => Number(u.gas_weight_kg) >= 2), String(t[0]));
+  test.skip(!unit, 'Needs a filled cylinder with at least 2 KG.');
+  const was = await applyTracking(page, { tracking: true, source: true });
+  let sale = null;
+  try {
+    sale = await postWalkinGas(page, t[0], 1, 300, `${iso(today)}T${pad(today.getHours())}:${pad(today.getMinutes())}`, unit.id);
+    expect(sale.json.success, JSON.stringify(sale.json)).toBeTruthy();
+    await closeOpenCash(page);
+    // Three days back, the same cylinder by hand: it was already used today.
+    await setSystemDate(page, back);
+    await openCash(page);
+    await page.goto('sales', { waitUntil: 'load' });
+    const token = await csrf(page);
+    // fetch() from the page, so lpg-system-date.js shows the popup from the X-LPG-Conflict header.
+    await page.evaluate(form => fetch('sales/save', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' }, body: new URLSearchParams(form) }),
+      saleForm(token, t[0], 1, 300, `${iso(back)}T10:00`, unit.id));
+    const modal = page.locator('#lpgConflictModal');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('Why it was blocked');
+    await expect(modal).toContainText('already used after ' + dmy(back));
+    await expect(modal).toContainText(sale.json.sale_no);
+    await expect(modal).toContainText('What you can do');
+    await expect(modal).toContainText('Use another cylinder');
+    // Fix offered in the popup: move the System Date to the later transaction's date.
+    // The button saves the date, then reloads the page: wait for that reload.
+    await Promise.all([page.waitForEvent('load', { timeout: 60_000 }), modal.getByRole('button', { name: /Change System Date to/ }).click()]);
+    await expect(page.locator('#systemDateLabel')).toHaveText(dmy(today));
+    await closeOpenCash(page);
+  } finally {
+    await applyTracking(page, was);
+    if (sale && sale.json.id) { await setSystemDate(page, null); await voidSale(page, sale.json.id, 'SD-07 cleanup'); }
+  }
+});
+
+test('SD-14 a void puts the stock back at the sale date, so the sale can be entered again on that date', async ({ page }) => {
+  // Owner decision 2026-12-11 (Attock, S20261108-00004): a sale of 08-Nov voided while the System Date was
+  // 11-Nov put the gas back only from 11-Nov, so the corrected sale could not be entered on 08-Nov.
+  // A void now reverses the stock and cash at the sale's own time when its cylinders did not move later.
+  test.setTimeout(300_000);
+  page.on('dialog', d => d.accept());
+  await login(page);
+  await setSystemDate(page, null);
   await closeOpenCash(page);
-  // Go back three days and void today's sale: the void would put the gas back before the sale took it.
   await setSystemDate(page, back);
   await openCash(page);
-  await page.goto('sales', { waitUntil: 'load' });
-  const token = await csrf(page);
-  await page.evaluate(({ id, token }) => {
-    const f = document.createElement('form');
-    f.method = 'post'; f.action = 'sales/void/' + id;
-    f.innerHTML = `<input name="csrf_test_name" value="${token}"><input name="void_reason" value="System Date test">`;
-    document.body.appendChild(f); f.submit();
-  }, { id: sale.json.id, token });
-  await page.waitForLoadState('load');
-  const modal = page.locator('#lpgConflictModal');
-  await expect(modal).toBeVisible();
-  await expect(modal).toContainText('Why it was blocked');
-  await expect(modal).toContainText('already used after ' + dmy(back));
-  await expect(modal).toContainText(sale.json.sale_no);
-  await expect(modal).toContainText('What you can do');
-  await expect(modal).toContainText('Use another cylinder');
-  // Fix offered in the popup: move the System Date to the later transaction's date.
-  // The button saves the date, then reloads the page: wait for that reload.
-  await Promise.all([page.waitForEvent('load', { timeout: 60_000 }), modal.getByRole('button', { name: /Change System Date to/ }).click()]);
-  await expect(page.locator('#systemDateLabel')).toHaveText(dmy(today));
+  const t = await stockedType(page);
+  test.skip(!t, 'No filled stock free on the back date.');
+  const [typeId, kg] = t;
+  const all = Number(kg.toFixed(3));
+  // Sell all gas of that type on the back date.
+  const first = await postWalkinGas(page, typeId, all, 300, `${iso(back)}T10:00`);
+  expect(first.json.success, JSON.stringify(first.json)).toBeTruthy();
+  expect(Number((await typeKg(page, typeId)).toFixed(3))).toBe(0);
+  await closeOpenCash(page);
+
+  // Void it from today's System Date.
+  await setSystemDate(page, null);
+  await voidSale(page, first.json.id, 'SD-14 wrong rate');
+  await expect(page.locator('#lpgConflictModal')).toHaveCount(0);
+  await expect(page.locator('.alert-success').filter({ hasText: 'voided successfully' })).toHaveCount(1);
+
+  // Back on the sale date: the gas is there again and the corrected sale goes through.
+  await setSystemDate(page, back);
+  await openCash(page);
+  expect(Number((await typeKg(page, typeId)).toFixed(3))).toBe(all);
+  const again = await postWalkinGas(page, typeId, all, 310, `${iso(back)}T10:05`);
+  expect(again.conflict, 'no System Date conflict').toBe('');
+  expect(again.json.success, JSON.stringify(again.json)).toBeTruthy();
+
+  // Clean up on the same date: void the re-entered sale, the gas is back.
+  await voidSale(page, again.json.id, 'SD-14 cleanup');
+  await expect(page.locator('.alert-success').filter({ hasText: 'voided successfully' })).toHaveCount(1);
+  expect(Number((await typeKg(page, typeId)).toFixed(3))).toBe(all);
   await closeOpenCash(page);
 });
 

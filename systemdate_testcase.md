@@ -11,13 +11,14 @@ Spec: `tests/e2e/systemdate.spec.mjs`. Run headed: `npx playwright test tests/e2
 | SD-04 | POS time, purchase date, receipt date and sale history open on the System Date | PASS |
 | SD-05 | Cash of a back date is refused while today's session is open; popup explains why with Go to Counter Cash / Change System Date | PASS |
 | SD-06 | A back-dated cash sale is dated the System Date and goes into that day's session | PASS |
-| SD-07 | Voiding today's sale on a back date is blocked; popup names the sale, explains why and offers the fixes | PASS |
+| SD-07 | A back-dated sale on a cylinder picked by hand that a sale already used today is blocked; popup names the sale, explains why and offers the fixes (changed 2026-12-11: a void no longer conflicts) | PASS |
 | SD-08 | POS offers only stock that was free on the System Date | PASS |
 | SD-09 | Each branch keeps its own System Date | PASS (full run with 2 branches; skips on a 1-branch DB) |
 | SD-10 | System Date changes are in the audit log | PASS |
 | SD-11 | Default (one session per day off): a session stays open across dates and takes back-dated cash | PASS |
 | SD-12 | Back date ignores the time: an entry at 18:00 (later than the real clock is fine), then a 17:00 sale on the same back date uses that cylinder; POS shows all KG left; voids restore it | PASS |
 | SD-13 | Today keeps the time check: a sale at 00:01 today cannot use a cylinder a sale at the current time today moved | PASS |
+| SD-14 | A back-dated sale voided from today puts the gas back at the sale date: the POS on that date offers it again and the corrected sale is posted on that date | not run |
 | TB-01, TB-02 (transfer-backdate.spec) | Changed 2026-12-01: on a back date a dispatch / receipt earlier than the last movement on the same date is accepted and recorded at that movement time (TB-01 send-back then cancel, TB-02 receipt at 09:00 for a 10:00 dispatch) | PASS |
 | TB-04 (transfer-backdate.spec) | Added 2026-12-10: a transfer cancelled back to its dispatch time does not block the cylinder on an earlier date (sent on day X, cancelled, sent again on day X-1); a cancel dated later than the dispatch still blocks earlier dates | PASS |
 
